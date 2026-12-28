@@ -18,3 +18,5 @@
 在 Actions 选择 `NexTrade 10 USDT parameter scan`，点击 Run workflow。`refine=false` 为第一轮（12 组、72 次回测），`refine=true` 为第二轮（29 组、203 次回测）。两轮沿用上述公共行情包、手续费与保证金阶梯快照，所有窗口独立从 10U 起步，15 分钟标记价检查全仓风险。汇总 artifact 分别为 `small-summary` 和 `refine-summary`，包含 JSON 数据及 Markdown 排名。
 
 第二轮仅使用前四个 30 天窗口排名，随后汇总入选配置在后段窗口的表现。候选参数、实验结果及后续验证原则见 [10U 小本金激进档](small-account-decision.md)。
+
+启用 `selection=true` 执行第三轮选币专项扫描（36 组、252 次回测），优先于 `refine`。对照现有评分、逆转优先评分、风险权重评分以及持仓币数、换榜频率和评分门槛，交易执行参数统一固定。结果在 `selection-summary` artifact 中，包含实际持仓数量与估计初始保证金使用率。评分与试验参数见 `app/actions_small_selection.py`。

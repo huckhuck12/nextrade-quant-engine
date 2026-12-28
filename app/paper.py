@@ -1,5 +1,7 @@
 """Forward-only virtual execution on Binance public USD-M market data."""
+import argparse
 import fcntl
+from functools import partial
 import json
 import sqlite3
 import time
@@ -9,8 +11,9 @@ from pathlib import Path
 
 import websocket
 from app import replay as r
-from app.replay_margin import maintenance
+from app.replay_margin import maintenance, mark_closes
 from app.weekly_rotation import POOL, DATA, inputs, rank, get
+from app.select_binance import alternative_score
 
 HOUR = 3600000
 ROOT = DATA / "paper-aggressive"
@@ -22,13 +25,52 @@ def week(ms):
     return (dt - timedelta(days=dt.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def rotation_cutoff(ms, config):
+    days = int(config.get("paper", {}).get("rotation_days", 7))
+    if days == 7:
+        return week(ms)
+    anchor = datetime(2026, 5, 11, tzinfo=timezone.utc)
+    now = datetime.fromtimestamp(ms / 1000, timezone.utc)
+    return anchor + timedelta(days=((now-anchor).days // days)*days)
+
+
+def paper_config(path):
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if "base" in config:
+        base = json.loads((path.parent / config.pop("base")).read_text(encoding="utf-8"))
+        for key, value in config.items():
+            if isinstance(value, dict) and isinstance(base.get(key), dict):
+                base[key].update(value)
+            else:
+                base[key] = value
+        config = base
+    settings = config.get("paper", {})
+    if settings.get("rotation_days", 7) not in (1, 3, 7) or not 1 <= settings.get("max_symbols", 5) <= len(POOL):
+        raise ValueError("Invalid paper rotation settings")
+    if settings.get("score_profile", "baseline") not in ("baseline", "reversal", "risk") or config.get("timeframe_minutes", 60) not in (15, 60):
+        raise ValueError("Invalid paper score or timeframe")
+    return config
+
+
 def choose(ms, specs, config):
-    cutoff = week(ms)
-    rows = rank(cutoff, specs, inputs(POOL, cutoff, cutoff), config)
-    symbols = [row["symbol"] for row in rows[:5]]
-    if len(symbols) != 5:
+    cutoff = rotation_cutoff(ms, config)
+    settings = config.get("paper", {})
+    slots = settings.get("max_symbols", 5)
+    profile = settings.get("score_profile", "baseline")
+    scorer = None if profile == "baseline" else partial(alternative_score, profile=profile)
+    pool = POOL
+    if settings:
+        tiers = json.loads((DATA / "binance-margin-tiers.json").read_text())["brackets"]
+        scoped = DATA / "binance-usdt-candidate-tiers.json"
+        if scoped.is_file():
+            tiers.update(json.loads(scoped.read_text())["brackets"])
+        pool = [symbol for symbol in POOL if tiers[symbol][0]["initialLeverage"] >= config["leverage"]]
+    ranking_config = dict(config, long_first_margin=min(config["long_first_margin"], config["max_notional_per_side"]/config["leverage"]))
+    rows = rank(cutoff, specs, inputs(pool, cutoff, cutoff), ranking_config, score=scorer)
+    symbols = [row["symbol"] for row in rows[:slots]]
+    if not settings and len(symbols) != slots:
         raise ValueError("Insufficient eligible contracts")
-    return dict(start=cutoff.isoformat(), symbols=symbols)
+    return dict(start=cutoff.isoformat(), symbols=symbols, scores={row["symbol"]:row["score"] for row in rows[:slots]})
 
 
 def save(name, value):
@@ -39,12 +81,14 @@ def save(name, value):
 
 
 def initialize():
-    config = json.loads(CONFIG.read_text())
+    config = paper_config(CONFIG)
     specs = r.exchange_info()
     now = get("time")["serverTime"]
-    end = now // HOUR * HOUR
+    minutes = config.get("timeframe_minutes", 60)
+    interval = minutes * 60000
+    end = now // interval * interval
     selection = choose(now, specs, config)
-    bars = {s: r.candles(s, end - 14 * 24 * HOUR, end) for s in POOL}
+    bars = {s: r.candles(s, end - 14 * 24 * HOUR, end, minutes) for s in POOL}
     fees, checked, proxies = r.account_fees(POOL)
     return dict(config=config, specs={s: specs[s] for s in POOL}, end=end, bars=bars,
                 selection=selection, fees=fees, checked=checked, proxies=proxies)
@@ -55,7 +99,8 @@ class Account(r.ReplayAccount):
         cash = self.exchange.get_account().balance_total(r.USDT).as_decimal()
         equity = cash
         required = Decimal(0)
-        for position in self.exchange.cache.positions_open():
+        positions = self.exchange.cache.positions_open()
+        for position in positions:
             symbol = self.by_id[position.instrument_id]
             instrument = self.strategies[symbol].instrument
             mark = self.mark_prices[symbol]
@@ -64,14 +109,33 @@ class Account(r.ReplayAccount):
         self.wallet_balance = float(cash)
         self.unrealized_pnl = float(equity-cash)
         self.equity = float(equity)
-        if self.sizing is not None:
-            self.sizing.update(self.strategies, self.equity)
         self.peak = max(self.peak, self.equity)
-        self.max_drawdown = max(self.max_drawdown, 1 - self.equity / self.peak)
+        drawdown = 1 - self.equity / self.peak if self.peak > 0 else 0
+        self.max_drawdown = max(self.max_drawdown, drawdown)
         self.headroom = float(equity - required)
         audit = self.margin_audit
-        if audit.portfolio_stop is None and (self.headroom <= 0 or 100 * (1 - self.equity / self.peak) >= audit.stop_drawdown_pct):
-            audit.portfolio_stop = dict(timestamp=self.timestamp, equity=self.equity, headroom=self.headroom)
+        audit.end_equity, audit.peak_equity = self.equity, self.peak
+        audit.max_drawdown = 100 * self.max_drawdown
+        reason = None
+        if self.headroom <= 0 and (positions or equity < 0):
+            reason = "maintenance_breach"
+            if audit.first_maintenance_breach is None:
+                audit.first_maintenance_breach = dict(timestamp=self.timestamp, equity=self.equity, headroom=self.headroom)
+        elif audit.stop_drawdown_pct is not None and 100 * drawdown >= audit.stop_drawdown_pct:
+            reason = "drawdown"
+        elif (audit.take_profit_equity is not None and self.equity >= audit.take_profit_equity
+              and audit.withdrawn + 1e-8 >= audit.take_profit_min_withdrawn):
+            reason = "account_take_profit"
+        if audit.portfolio_stop is None and reason is not None:
+            audit.portfolio_stop = dict(timestamp=self.timestamp, equity=self.equity, headroom=self.headroom, reason=reason)
+        if self.sizing is not None:
+            if self.sizing.withdrawal_steps and self.timestamp is not None and self.timestamp > audit.start_ns:
+                before = audit.withdrawn
+                self.sizing.settle(self, cash, positions)
+                transferred = audit.withdrawn - before
+                self.wallet_balance -= transferred
+                self.headroom -= transferred
+            self.sizing.update(self.strategies, self.equity)
 
 
 class Paper:
@@ -79,12 +143,17 @@ class Paper:
         self.initial = initial
         self.end = initial["end"]
         self.selection = initial["selection"]
+        self.settings = initial["config"].get("paper", {})
+        self.minutes = initial["config"].get("timeframe_minutes", 60)
+        self.interval = self.minutes * 60000
         save("rules.json", initial["config"])
         rules = r.load_config(ROOT / "rules.json")
         risk = initial["config"]["risk"]
         exposure = r.PortfolioExposure(risk["gross_exposure_limit"], risk["net_exposure_limit"])
         audit = r.CrossMarginAudit(rules.initial_cash, rules.leverage, self.end, self.end, POOL,
-                                   stop_drawdown_pct=float(risk["max_drawdown_pct"]))
+                                   stop_drawdown_pct=float(risk["max_drawdown_pct"]) if risk.get("portfolio_stop_enabled", True) else None,
+                                   take_profit_equity=risk.get("account_take_profit_equity"),
+                                   take_profit_min_withdrawn=risk.get("account_take_profit_min_withdrawn", 0))
         self.account = Account(rules.initial_cash, audit)
         if initial["config"].get("sizing"):
             from app.sizing import Sizing
@@ -103,8 +172,9 @@ class Paper:
             instrument = r.make_instrument(initial["specs"][symbol], rules, initial["fees"][symbol])
             self.engine.add_instrument(instrument)
             self.account.by_id[instrument.id] = symbol
-            hourly = r.BarType.from_str(f"{instrument.id}-1-HOUR-LAST-EXTERNAL")
-            strategy = r.NexTradeReplayStrategy(instrument, hourly, rules, self.end * 1000000,
+            bar_interval = "15-MINUTE" if self.minutes == 15 else "1-HOUR"
+            trading_bar = r.BarType.from_str(f"{instrument.id}-{bar_interval}-LAST-EXTERNAL")
+            strategy = r.NexTradeReplayStrategy(instrument, trading_bar, rules, self.end * 1000000,
                                                  f"{i:03}", audit, exposure)
             strategy.protection_bar = r.BarType.from_str(f"{instrument.id}-1-SECOND-LAST-EXTERNAL")
             strategy.weekly_universe = self.schedule
@@ -117,8 +187,9 @@ class Paper:
         self.last = self.end
         self.entry_hour = None
 
-    def universe(self):
-        save("universe.json", dict(max_symbols=5, weeks=[self.selection]))
+    def universe(self, previous=None):
+        selections = [previous, self.selection] if previous is not None else [self.selection]
+        save("universe.json", dict(max_symbols=self.settings.get("max_symbols", 5), weeks=selections, allow_empty_weeks=bool(self.settings)))
         return r.WeeklyUniverse(ROOT / "universe.json")
 
     def hourly(self, rows):
@@ -153,8 +224,9 @@ class Paper:
         account.sample_equity()
         if "hours" in event:
             if "selection" in event:
+                previous = self.selection
                 self.selection = event["selection"]
-                self.schedule = self.universe()
+                self.schedule = self.universe(previous)
                 self.schedule.strategies = self.strategies
                 for strategy in self.strategies.values():
                     strategy.weekly_universe = self.schedule
@@ -192,21 +264,26 @@ class Paper:
         account = self.account
         positions = {s: {side: [(leg.price, leg.amount) for leg in p.legs]
                          for side, p in self.strategies[s].sides.items() if p.legs} for s in self.held()}
-        return dict(mode="aggressive-paper", utc=datetime.now(timezone.utc).isoformat(),
+        return dict(mode=self.settings.get("name", "aggressive-paper"), utc=datetime.now(timezone.utc).isoformat(),
                     selection=self.selection, last_hour=self.end, last_event=self.last,
+                    timeframe_minutes=self.minutes, rotation_days=self.settings.get("rotation_days", 7),
+                    score_profile=self.settings.get("score_profile", "baseline"),
                     wallet_balance=account.wallet_balance, unrealized_pnl=account.unrealized_pnl, initial_cash=self.initial["config"]["initial_cash"], equity=account.equity, peak=account.peak, drawdown=account.max_drawdown,
                     headroom=account.headroom, stop=account.margin_audit.portfolio_stop,
+                    withdrawn=account.margin_audit.withdrawn, total_wealth=account.equity+account.margin_audit.withdrawn,
+                    withdrawal_pending=account.margin_audit.payout_pending,
+                    withdrawals=account.sizing.payouts if account.sizing is not None else [],
                     positions=positions, funding=account.funding, fee_proxies=self.initial["proxies"],
                     orders=len(self.engine.cache.orders()), marks=account.mark_prices)
 
 
 def weekly_message(selection):
-    return "周榜 " + selection["start"][:10] + " UTC " + " / ".join(selection["symbols"])
+    return "选币 " + selection["start"][:10] + " UTC " + (" / ".join(selection["symbols"]) or "无符合条件交易对")
 
 
-def enqueue(db, ms, messages):
+def enqueue(db, ms, messages, name="激进模拟"):
     stamp = datetime.fromtimestamp(ms / 1000, timezone(timedelta(hours=8)))
-    text = f"NexTrade 激进模拟 {stamp:%Y-%m-%d %H:%M:%S} 北京时间\n" + "\n".join(messages)
+    text = f"NexTrade {name} {stamp:%Y-%m-%d %H:%M:%S} 北京时间\n" + "\n".join(messages)
     db.execute("INSERT OR IGNORE INTO notifications VALUES (?,?,0)", (ms, text))
 
 
@@ -215,36 +292,48 @@ def record(db, paper, event):
         db.execute("INSERT INTO events VALUES (?,?)", (event["ms"], json.dumps(event)))
         for strategy in paper.strategies.values():
             strategy.paper_fills = []
+        previous_payouts = len(paper.account.sizing.payouts) if paper.account.sizing is not None else 0
+        previous_stop = paper.account.margin_audit.portfolio_stop
         paper.apply(event)
         messages = []
         if "selection" in event:
             messages.append(weekly_message(paper.selection))
+        if paper.account.sizing is not None:
+            for payout in paper.account.sizing.payouts[previous_payouts:]:
+                messages.append(f"模拟提款 {payout['amount']:.2f}U，账户剩余权益 {payout['equity']:.2f}U")
+        stop = paper.account.margin_audit.portfolio_stop
+        if previous_stop is None and stop is not None:
+            reason = {"drawdown":"回撤止损", "maintenance_breach":"维持保证金风险", "account_take_profit":"账户达标止盈", "funds_withdrawn":"资金已提出"}.get(stop.get("reason"), "全仓停止")
+            messages.append(f"{reason}，触发权益 {stop['equity']:.2f}U")
         for strategy in paper.strategies.values():
             for symbol, side, kind, price, size in strategy.paper_fills:
-                action = {"entry":"开仓", "add":"加仓", "burn":"燃烧减仓", "aggregate_tp":"聚合止盈", "position_stop":"单仓止损", "portfolio_stop":"全仓止损"}.get(kind, kind)
+                action = {"entry":"开仓", "add":"加仓", "burn":"燃烧减仓", "aggregate_tp":"聚合止盈", "position_stop":"单仓止损", "portfolio_stop":"全仓停止", "portfolio_payout":"提款平仓"}.get(kind, kind)
                 direction = "多" if side == "long" else "空"
                 remaining = strategy.sides[side].amount
                 if kind not in ("entry", "add"):
                     action += "平仓" if not remaining else "减仓" if kind != "burn" else ""
                 messages.append(f"{symbol} {direction} {action} 成交 {size:g} @ {price:g} 剩余 {remaining:g}")
         if messages:
-            enqueue(db, event["ms"], messages)
+            enqueue(db, event["ms"], messages, paper.settings.get("name", "激进模拟"))
     save("status.json", paper.status())
 
 
 def catch_up(db, paper, now, marks, gap):
-    while paper.end + HOUR <= now:
-        end = paper.end + HOUR
-        hours = {s: r.candles(s, paper.end, end) for s in POOL}
+    while paper.end + paper.interval <= now:
+        end = paper.end + paper.interval
+        hours = {s: r.candles(s, paper.end, end, paper.minutes) for s in POOL}
         funding = []
         for s in paper.held():
             for row in get("fundingRate", symbol=s, startTime=paper.end+1, endTime=end):
                 funding.append([int(row["fundingTime"])*1000000, s, row["fundingRate"], row["markPrice"]])
-        event = dict(ms=end, marks=marks, hours=hours, funding=sorted(funding), gap=gap)
-        if week(end).isoformat() != paper.selection["start"]:
+        event_marks = marks
+        if gap and paper.settings:
+            event_marks = {s: str(mark_closes(s, paper.end, end, paper.minutes)[end*1000000][0]) for s in POOL}
+        event = dict(ms=end, marks=event_marks, hours=hours, funding=sorted(funding), gap=gap)
+        if rotation_cutoff(end, paper.initial["config"]).isoformat() != paper.selection["start"]:
             event["selection"] = choose(end, paper.initial["specs"], paper.initial["config"])
         record(db, paper, event)
-        print("hour", paper.status())
+        print("bar", paper.status())
 
 
 def restore(db):
@@ -252,6 +341,8 @@ def restore(db):
     if not path.exists():
         save(path.name, initialize())
     initial = json.loads(path.read_text())
+    if initial["config"].get("paper") and initial["config"] != paper_config(CONFIG):
+        raise RuntimeError("Persisted paper profile differs from its configuration")
     if initial["proxies"]:
         fees, checked, proxies = r.account_fees(POOL)
         if fees != initial["fees"] and db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
@@ -262,6 +353,7 @@ def restore(db):
     for row, in db.execute("SELECT payload FROM events ORDER BY ms"):
         paper.apply(json.loads(row))
     print("restored", paper.status())
+    save("status.json", paper.status())
     return paper
 
 
@@ -305,11 +397,11 @@ def stream(db, paper):
                     print("startup entry", paper.end, sorted(paper.held()))
                 ready = True
                 print("connected", len(marks), "mark streams", paper.selection)
-            if stamp >= paper.end + HOUR:
-                catch_up(db, paper, stamp, marks, gap=stamp > paper.end + HOUR + 10000)
+            if stamp >= paper.end + paper.interval:
+                catch_up(db, paper, stamp, marks, gap=stamp > paper.end + paper.interval + 10000)
                 prices.clear()
             now = time.monotonic()
-            if now - last_flush < 0.25 and not trades:
+            if now - last_flush < 0.25 and (paper.settings or not trades):
                 continue
             last_flush = now
             if stamp <= paper.last:
@@ -330,7 +422,13 @@ def stream(db, paper):
 
 
 def main():
-    ROOT.mkdir(exist_ok=True)
+    global ROOT, CONFIG
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--state-dir", type=Path, default=ROOT)
+    args = parser.parse_args()
+    ROOT, CONFIG = args.state_dir, args.config
+    ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         db = sqlite3.connect(ROOT / "events.sqlite")
@@ -338,7 +436,7 @@ def main():
         db.execute("CREATE TABLE IF NOT EXISTS notifications(ms INTEGER PRIMARY KEY, text TEXT, sent INTEGER)")
         paper = restore(db)
         with db:
-            enqueue(db, paper.initial["end"], [weekly_message(paper.initial["selection"])])
+            enqueue(db, paper.initial["end"], [weekly_message(paper.initial["selection"])], paper.settings.get("name", "激进模拟"))
         while True:
             try:
                 stream(db, paper)

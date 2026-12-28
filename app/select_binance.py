@@ -82,6 +82,22 @@ def points(m):
                 lower_funding=5*max(0,1-m["average_abs_funding_daily_pct"]/0.15))
 
 
+def alternative_score(m, candles, profile):
+    wicks = sorted(100 * max(float(row[2]) - max(float(row[1]), float(row[4])),
+                             min(float(row[1]), float(row[4])) - float(row[3])) / float(row[1])
+                   for row in candles)
+    m['daily_wick_p90_pct'] = wicks[53]
+    original = points(m)
+    quality = dict(reversals=original['reversals']/30, range=original['range']/20,
+                   daily_range=min(m['average_daily_range_pct']/8, 1),
+                   trend=original['low_directionality']/20, streak=original['short_streaks']/15,
+                   six_day=max(0, 1-m['max_abs_6d_return_pct']/40),
+                   wick=max(0, 1-m['daily_wick_p90_pct']/12),
+                   liquidity=original['liquidity']/10, funding=original['lower_funding']/5)
+    weights = (35, 5, 15, 10, 10, 10, 10, 3, 2) if profile == 'reversal' else (20, 10, 10, 15, 10, 15, 10, 5, 5)
+    return sum(value * weight for value, weight in zip(quality.values(), weights))
+
+
 def funding_rows(symbol, start, end):
     rows=[]
     while start<end:

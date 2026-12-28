@@ -10,7 +10,7 @@ from statistics import mean
 from app import weekly_rotation
 from app.actions_small_account import DATA, run_case
 from app.actions_small_refine import TRAIN, VALIDATION, WINDOWS, metrics, rank_key
-from app.select_binance import points
+from app.select_binance import alternative_score
 from app.stress import write_json
 
 # Existing score: full count/frequency comparison. Alternative scores: selected counts.
@@ -20,23 +20,6 @@ CASES += [dict(profile=profile, slots=slots, days=days, minimum_score=None)
           for profile, slots, days in product(('reversal', 'risk'), (3, 7), (7, 3, 1))]
 CASES += [dict(profile=profile, slots=7, days=3, minimum_score=minimum)
           for profile, minimum in product(('baseline', 'reversal', 'risk'), (65, 75))]
-
-
-def alternative_score(m, candles, profile):
-    # Daily tail size is a historical proxy for abrupt reversal risk, not tick-level spikes.
-    wicks = sorted(100 * max(float(row[2]) - max(float(row[1]), float(row[4])),
-                             min(float(row[1]), float(row[4])) - float(row[3])) / float(row[1])
-                   for row in candles)
-    m['daily_wick_p90_pct'] = wicks[53]
-    original = points(m)
-    quality = dict(reversals=original['reversals']/30, range=original['range']/20,
-                   daily_range=min(m['average_daily_range_pct']/8, 1),
-                   trend=original['low_directionality']/20, streak=original['short_streaks']/15,
-                   six_day=max(0, 1-m['max_abs_6d_return_pct']/40),
-                   wick=max(0, 1-m['daily_wick_p90_pct']/12),
-                   liquidity=original['liquidity']/10, funding=original['lower_funding']/5)
-    weights = (35, 5, 15, 10, 10, 10, 10, 3, 2) if profile == 'reversal' else (20, 10, 10, 15, 10, 15, 10, 5, 5)
-    return sum(value * weight for value, weight in zip(quality.values(), weights))
 
 
 def select_case(case_id, market_data):

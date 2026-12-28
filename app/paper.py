@@ -88,7 +88,7 @@ class Paper:
         self.account = Account(rules.initial_cash, audit)
         if initial["config"].get("sizing"):
             from app.sizing import Sizing
-            self.account.sizing = Sizing(rules, initial["config"]["sizing"])
+            self.account.sizing = Sizing(rules, initial["config"]["sizing"], exposure)
         self.account.mark_prices = {s: Decimal(initial["bars"][s][-1][4]) for s in POOL}
         self.account.headroom = float(rules.initial_cash)
         self.account.by_id = {}

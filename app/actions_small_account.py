@@ -32,7 +32,8 @@ def day(text):
 
 
 def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5,
-             ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None):
+             ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None,
+             compound_exposure=False):
     parameters = CASES[case_id] if parameters is None else parameters
     windows = WINDOWS if windows is None else windows
     leverage, margin, cap, slots, preset, stop = parameters
@@ -45,6 +46,9 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
     config['risk'].update(gross_exposure_limit=cap*2, net_exposure_limit=cap, portfolio_stop_enabled=bool(stop),
                           max_drawdown_pct=stop, sample_minutes=15, stop_on_maintenance=True)
     config['sizing'].update(first_margin_pct=margin*10, side_cap_pct=cap*10, monthly_withdraw_pct=0)
+    if compound_exposure:
+        config['sizing'].update(gross_exposure_mode='equity_pct', gross_exposure_pct=cap*20,
+                                net_exposure_mode='equity_pct', net_exposure_pct=cap*10)
     # Selection checks the initial order after the same side cap as the strategy.
     ranking_config = dict(config, long_first_margin=min(margin, cap/leverage))
     market, historical = bind(market_data, day(min(start for start, _ in windows)), day(max(end for _, end in windows)))
@@ -91,8 +95,10 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
                          average_active_symbols=audit['average_active_symbols'], peak_active_symbols=audit['peak_active_symbols'],
                          entries=sum(s['fills'].get('entry', 0) for s in report['symbols'].values()),
                          below_minimum=sum(s['below_minimum'].get('entry', 0) for s in report['symbols'].values())))
-        write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection, windows=rows))
-    write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection, windows=rows))
+        write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
+                                compound_exposure=compound_exposure, windows=rows))
+    write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
+                            compound_exposure=compound_exposure, windows=rows))
     print('SMALL_CASE', case_id, len(rows), 'windows completed', flush=True)
 
 

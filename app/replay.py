@@ -143,7 +143,7 @@ def main(argv=None):
         ledger.strategies = strategies
         if baseline["config"].get("sizing"):
             from app.sizing import Sizing
-            ledger.sizing = Sizing(rules, baseline["config"]["sizing"])
+            ledger.sizing = Sizing(rules, baseline["config"]["sizing"], exposure)
             ledger.sizing.update(strategies, rules.initial_cash)
             ledger.by_symbol = {st.instrument.id: symbol for symbol, st in strategies.items()}
         exposure.strategies = strategies

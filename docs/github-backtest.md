@@ -28,3 +28,5 @@
 启用 `hybrid=true` 执行第六轮本金回收后 100U 账户止盈扫描（6 组、42 次回测），累计模拟提款达到 10U 后才激活账户止盈。结果 artifact 为 `hybrid-summary`。
 
 启用 `directional=true` 执行极端单边行情专项压力回测（4 组、12 次），优先于其他扫描选项。读取相同公开行情数据，对三段最大 72 小时波动及前后行情进行重放，并使用 15 分钟标记价高低价计算最不利维持保证金余量诊断。结果 artifact 为 `directional-summary`。
+
+启用 `fast=true` 执行原生5分钟周期、紧聚合止盈与提前回本扫描（20组、200次回测），优先于其他扫描选项。读取 `market-data` 分支中的 `binance-market-5m.json.gz`，包含原15m/1h行情和新增5m成交及标记价数据。更新数据时可通过 `python -m app.actions_market_data --extend-five-minute /app/data/binance-market.json.gz --output /app/data/binance-market-5m.json.gz` 扩展既有公开行情包，采集器按币种保存断点并处理429退避。结果 artifact 为 `fast-summary`。

@@ -33,7 +33,8 @@ def day(text):
 
 def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5,
              ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None,
-             compound_exposure=False, account_take_profit=None, withdrawal_steps=None, take_profit_min_withdrawn=0):
+             compound_exposure=False, account_take_profit=None, withdrawal_steps=None, take_profit_min_withdrawn=0,
+             stress=False):
     parameters = CASES[case_id] if parameters is None else parameters
     windows = WINDOWS if windows is None else windows
     leverage, margin, cap, slots, preset, stop = parameters
@@ -88,7 +89,10 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
         write_json(window, dict(start=start.isoformat(), end_exclusive=end.isoformat()))
         write_json(DATA / 'binance-portfolio-60d.json', dict(start=start.isoformat(), end_exclusive=end.isoformat(),
                    warmup_days=14, symbols=pool, config=config))
-        report = replay.main(['--config', str(config_path), '--window', str(window), '--schedule', str(schedule)])
+        args = ['--config', str(config_path), '--window', str(window), '--schedule', str(schedule)]
+        if stress:
+            args.append('--stress')
+        report = replay.main(args)
         audit = report['cross_margin_audit']
         breached = audit['first_maintenance_breach'] is not None
         # A maintenance breach is a failed trial; conservatively score it as a lost 10U stake.
@@ -101,6 +105,9 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
                          stop=bool(trigger), stop_reason=trigger.get('reason') if trigger else None, eligible=True,
                          account_equity=account_equity, withdrawn=audit['withdrawn'], withdrawals=report.get('withdrawals', []),
                          wealth_targets=audit['first_wealth_targets'], open_cycles=report['open_cycles'],
+                         minimum_maintenance_headroom=audit['minimum_maintenance_headroom'],
+                         adverse_slice_min_headroom=audit['adverse_hour_min_headroom'],
+                         adverse_slice_breach_count=audit['adverse_hour_breach_upper_bound_count'],
                          average_initial_margin_utilization_pct=audit['average_initial_margin_utilization_pct'],
                          average_active_symbols=audit['average_active_symbols'], peak_active_symbols=audit['peak_active_symbols'],
                          entries=sum(s['fills'].get('entry', 0) for s in report['symbols'].values()),

@@ -21,18 +21,19 @@ POLICIES = [('hold', None, []), ('lock20', 20, []), ('lock50', 50, []), ('lock10
 CASES = list(product(BASE_IDS, POLICIES))
 
 
-def run_payout(case_id, market_data, cases=CASES, prefix='payout', take_profit_min_withdrawn=0):
+def run_payout(case_id, market_data, cases=CASES, prefix='payout', take_profit_min_withdrawn=0,
+               windows=WINDOWS, stress=False):
     base_id, (policy, target, steps) = cases[case_id]
     (leverage, margin, cap, stop), compound, profile = AGGRESSIVE_CASES[base_id]
     days = 3 if profile == 'baseline' else 7
     scorer = None if profile == 'baseline' else partial(alternative_score, profile=profile)
     run_case(case_id, market_data, parameters=(leverage, margin, cap, 3, '15m_1h', stop),
-             windows=WINDOWS, output=DATA / f'{prefix}-case-{case_id}.json',
+             windows=windows, output=DATA / f'{prefix}-case-{case_id}.json',
              ranker=partial(weekly_rotation.rank, score=scorer), rebalance_days=days,
              selection=dict(profile=profile, days=days, base_id=base_id, policy=policy),
              compound_exposure=compound, account_take_profit=target,
              withdrawal_steps=[dict(equity=equity, amount=amount) for equity, amount in steps],
-             take_profit_min_withdrawn=take_profit_min_withdrawn)
+             take_profit_min_withdrawn=take_profit_min_withdrawn, stress=stress)
 
 
 def recovery_days(row):

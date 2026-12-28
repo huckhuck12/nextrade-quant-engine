@@ -31,7 +31,8 @@ def day(text):
     return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
 
 
-def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5):
+def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5,
+             ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None):
     parameters = CASES[case_id] if parameters is None else parameters
     windows = WINDOWS if windows is None else windows
     leverage, margin, cap, slots, preset, stop = parameters
@@ -55,17 +56,21 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
     write_json(config_path, config)
     for index, (begin, finish) in enumerate(windows):
         start, end = day(begin), day(finish)
-        cutoff = start - timedelta(days=start.weekday())
+        cutoff = start - timedelta(days=start.weekday()) if rebalance_days == 7 else start
         history = historical(pool, cutoff, end)
         weeks = []
         while cutoff < end:
-            ranked = weekly_rotation.rank(cutoff, market, history, ranking_config)
-            weeks.append(dict(start=cutoff.isoformat(), symbols=[r['symbol'] for r in ranked[:slots]]))
-            cutoff += timedelta(days=7)
+            ranked = ranker(cutoff, market, history, ranking_config)
+            eligible = [r for r in ranked if minimum_score is None or r['score'] >= minimum_score]
+            picked = eligible[:slots]
+            weeks.append(dict(start=cutoff.isoformat(), symbols=[r['symbol'] for r in picked],
+                              eligible_count=len(eligible), scores={r['symbol']: r['score'] for r in picked}))
+            cutoff += timedelta(days=rebalance_days)
         base = dict(start=begin, end=finish, days=(end-start).days, selected=weeks)
         if not any(week['symbols'] for week in weeks):
             rows.append(dict(base, equity=10, return_pct=0, drawdown_pct=0, trades=0, fees=0, funding=0,
-                             targets={}, breached=False, stop=False, eligible=False))
+                             targets={}, breached=False, stop=False, eligible=False, entries=0, below_minimum=0,
+                             average_initial_margin_utilization_pct=0, average_active_symbols=0, peak_active_symbols=0))
             continue
         schedule = DATA / f'small-schedule-{index}.json'
         write_json(schedule, dict(max_symbols=slots, weeks=weeks, allow_empty_weeks=True))
@@ -82,10 +87,12 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
                          drawdown_pct=audit['max_drawdown_pct'], trades=report['completed_cycles'], fees=report['total_trade_fees'],
                          funding=report['funding_net'], targets=audit['first_equity_targets'], breached=breached,
                          stop=bool(report['stop_loss']['portfolio_trigger']), eligible=True,
+                         average_initial_margin_utilization_pct=audit['average_initial_margin_utilization_pct'],
+                         average_active_symbols=audit['average_active_symbols'], peak_active_symbols=audit['peak_active_symbols'],
                          entries=sum(s['fills'].get('entry', 0) for s in report['symbols'].values()),
                          below_minimum=sum(s['below_minimum'].get('entry', 0) for s in report['symbols'].values())))
-        write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, windows=rows))
-    write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, windows=rows))
+        write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection, windows=rows))
+    write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection, windows=rows))
     print('SMALL_CASE', case_id, len(rows), 'windows completed', flush=True)
 
 

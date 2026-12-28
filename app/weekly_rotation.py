@@ -26,7 +26,7 @@ def inputs(symbols, window_start, window_end):
     return result
 
 
-def rank(cutoff, market, data, config):
+def rank(cutoff, market, data, config, score=None):
     from decimal import Decimal
     now=int(cutoff.timestamp()*1000)
     target=Decimal(str(config["long_first_margin"]*config["leverage"]*config["safety_multiplier"]))
@@ -43,7 +43,8 @@ def rank(cutoff, market, data, config):
         if not order_check["eligible"]:
             continue
         m["average_abs_funding_daily_pct"]=100*sum(abs(float(r["fundingRate"])) for r in fee_rates)/60
-        result.append(dict(symbol=symbol,score=round(sum(points(m).values()),2),metrics=m))
+        value = sum(points(m).values()) if score is None else score(m, rows[-60:])
+        result.append(dict(symbol=symbol,score=round(value,2),metrics=m))
     return sorted(result,key=lambda row:(-row["score"],row["symbol"]))
 
 

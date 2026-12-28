@@ -7,13 +7,17 @@ on:
         description: Run targeted small-account refinement
         type: boolean
         default: false
+      selection:
+        description: Run candidate scoring, count and rotation scan (takes priority)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
-  RESULT_PREFIX: ${{ inputs.refine && 'refine' || 'small' }}
-  SCAN_MODULE: ${{ inputs.refine && 'app.actions_small_refine' || 'app.actions_small_account' }}
+  RESULT_PREFIX: ${{ inputs.selection && 'selection' || inputs.refine && 'refine' || 'small' }}
+  SCAN_MODULE: ${{ inputs.selection && 'app.actions_small_selection' || inputs.refine && 'app.actions_small_refine' || 'app.actions_small_account' }}
 
 jobs:
   scan:
@@ -22,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: ${{ fromJSON(inputs.refine && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]' || '[0,1,2,3,4,5,6,7,8,9,10,11]') }}
+        case: ${{ fromJSON(inputs.selection && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35]' || inputs.refine && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]' || '[0,1,2,3,4,5,6,7,8,9,10,11]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Build backtest image

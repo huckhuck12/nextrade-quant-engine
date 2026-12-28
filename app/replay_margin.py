@@ -75,6 +75,9 @@ class CrossMarginAudit:
         self.minimum_equity = self.peak_equity = self.end_equity
         self.peak_required_maintenance = self.max_drawdown = 0.0
         self.breach_hours = self.negative_free_margin_hours = self.hours = 0
+        self.initial_margin_utilization_sum = 0.0
+        self.initial_margin_utilization_samples = 0
+        self.active_symbol_sum = 0
 
     def sample(self, timestamp, wallet, positions, strategies):
         if timestamp <= self.start_ns or timestamp == self.last_timestamp:
@@ -113,6 +116,10 @@ class CrossMarginAudit:
         week["breach_hours"]+=int(headroom<=0)
         active_symbols=len({position.instrument_id for position in positions})
         week["peak_active_symbols"]=max(week.get("peak_active_symbols",0),active_symbols)
+        self.active_symbol_sum += active_symbols
+        if equity > 0:
+            self.initial_margin_utilization_sum += 100 * float(required_initial) / equity
+            self.initial_margin_utilization_samples += 1
         self.end_equity = equity
         self.minimum_equity = min(equity, self.minimum_equity)
         self.peak_equity = max(equity, self.peak_equity)
@@ -178,6 +185,9 @@ class CrossMarginAudit:
                     max_drawdown_pct=round(self.max_drawdown, 8),
                     minimum_maintenance_headroom=round(self.headroom, 8),
                     peak_maintenance_margin=round(self.peak_required_maintenance, 8),
+                    average_initial_margin_utilization_pct=round(self.initial_margin_utilization_sum / max(1, self.initial_margin_utilization_samples), 8),
+                    average_active_symbols=round(self.active_symbol_sum / max(1, self.hours), 8),
+                    peak_active_symbols=max((week.get("peak_active_symbols", 0) for week in self.weekly.values()), default=0),
                     minimum_estimated_free_margin=round(self.min_free_margin, 8),
                     maintenance_breach_hours=self.breach_hours,
                     first_maintenance_breach=self.first_maintenance_breach,

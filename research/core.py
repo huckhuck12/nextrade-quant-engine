@@ -17,6 +17,7 @@ TakeProfitMode = Literal["tail", "whole", "aggregate"]
 TIMEFRAME_PRESETS = {
     "5m_30m": (5, 30),
     "15m_1h": (15, 60),
+    "15m_4h": (15, 240),
     "30m_2h": (30, 120),
     "1h_4h": (60, 240),
 }

@@ -1,0 +1,12 @@
+# GitHub Actions 历史回测
+
+打开仓库 Actions 中的 `NexTrade historical backtest`，选择 Run workflow。输入 UTC 起止日期（结束日期不含当天）、周期、档位和是否比例复利。每次运行从 500U 独立共享全仓出发，按已提交的激进档基础参数执行。普通档固定四币，保守档和激进档每周从七币候选池选前一或前五。
+
+首次需要在 Settings → Secrets and variables → Actions 中设置两个 repository secrets。
+
+- `NEXTRADE_FEE_SNAPSHOT`：服务器 `data/binance-account-fees.json` 的内容，覆盖全部七币。
+- `NEXTRADE_TIER_SNAPSHOT`：将服务器 `data/binance-margin-tiers.json` 和 `data/binance-usdt-candidate-tiers.json` 的 `brackets` 合并后，只保留 BTCUSDT、ETHUSDT、SOLUSDT、HYPEUSDT、UNIUSDT、NEARUSDT、ADAUSDT。保留来源与采样时间。
+
+工作流无需 Binance API key、Secret 或模拟盘数据库。报告会提供费率参数、周榜、标记价权益、手续费、资金费、完整交易次数、回撤及强平风险监测结果。公开仓库的 Actions artifacts 可能公开可见，应只提供可以公开的费率和阶梯参数。
+
+`check` 模式只验证 Docker 构建、代码导入以及 Binance 公开 API 连通性；无需数据快照。GitHub 托管 runner 若受到交易所地区访问限制，回测会明确失败，需要配置符合交易所访问条件的执行环境。历史回测使用当前交易规则与快照、历史行情与历史资金费。风险采样与交易周期一致，尚不等同于秒级实盘模拟。

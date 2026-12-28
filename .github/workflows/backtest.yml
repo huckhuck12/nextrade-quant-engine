@@ -1,0 +1,88 @@
+name: NexTrade historical backtest
+
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: Start date (UTC)
+        default: '2026-08-31'
+        required: true
+      end:
+        description: End date (UTC, exclusive)
+        default: '2026-12-24'
+        required: true
+      preset:
+        type: choice
+        options: [1h_4h, 15m_1h, 15m_4h]
+        default: 1h_4h
+      portfolio:
+        type: choice
+        options: [aggressive, normal, conservative]
+        default: aggressive
+      compounding:
+        type: boolean
+        default: false
+      mode:
+        description: Full replay or connectivity and build check
+        type: choice
+        options: [backtest, check]
+        default: backtest
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backtest image
+        run: docker build --tag nextrade-ci .
+      - name: Validate code and exchange connectivity
+        run: |
+          docker run --rm nextrade-ci python -m compileall -q app research
+          docker run --rm nextrade-ci python -m app.actions_backtest --help
+          docker run --rm nextrade-ci python -c 'from app.select_binance import get; print("Binance server time:", get("time")["serverTime"])'
+      - name: Prepare scoped fee and tier snapshots
+        if: inputs.mode == 'backtest'
+        env:
+          FEE_SNAPSHOT: ${{ secrets.NEXTRADE_FEE_SNAPSHOT }}
+          TIER_SNAPSHOT: ${{ secrets.NEXTRADE_TIER_SNAPSHOT }}
+        run: |
+          mkdir -p data
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          for name, path in [('FEE_SNAPSHOT', 'binance-account-fees.json'), ('TIER_SNAPSHOT', 'binance-margin-tiers.json')]:
+              raw = os.environ.get(name)
+              if not raw:
+                  raise SystemExit(f'Missing repository secret for {name}; see docs/github-backtest.md')
+              data = json.loads(raw)
+              Path('data', path).write_text(json.dumps(data))
+          PY
+      - name: Replay historical window
+        if: inputs.mode == 'backtest'
+        env:
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+          PRESET: ${{ inputs.preset }}
+          PORTFOLIO: ${{ inputs.portfolio }}
+          COMPOUNDING: ${{ inputs.compounding }}
+        run: |
+          set -o pipefail
+          args=(--start "$START" --end "$END" --preset "$PRESET" --portfolio "$PORTFOLIO")
+          if [[ "$COMPOUNDING" == 'true' ]]; then args+=(--compounding); fi
+          docker run --rm -v "$PWD/data:/app/data" nextrade-ci python -m app.actions_backtest "${args[@]}" 2>&1 | tee data/actions-backtest.log
+          cat data/actions-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload replay results
+        if: always() && inputs.mode == 'backtest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextrade-backtest-${{ github.run_id }}
+          path: |
+            data/actions-*.json
+            data/actions-*.md
+            data/actions-*.log
+            data/stress-actions-*.json
+          if-no-files-found: ignore

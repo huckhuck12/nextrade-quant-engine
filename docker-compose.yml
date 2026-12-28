@@ -24,8 +24,9 @@ services:
       - ./data:/app/data
     restart: unless-stopped
   dingtalk:
-    image: nextrade-nautilus:latest
-    command: ["python", "-m", "app.dingtalk"]
+    build: .
+    image: nextrade-nautilus-notify:latest
+    command: ["python", "-m", "app.dingtalk", "--heartbeat-minutes", "60"]
     volumes:
       - ./.env.dingtalk:/app/.env.dingtalk:ro
       - ./data/paper-aggressive:/app/data/paper-aggressive

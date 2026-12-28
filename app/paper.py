@@ -431,7 +431,8 @@ def main():
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        db = sqlite3.connect(ROOT / "events.sqlite")
+        db = sqlite3.connect(ROOT / "events.sqlite", timeout=30)
+        db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS events(ms INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS notifications(ms INTEGER PRIMARY KEY, text TEXT, sent INTEGER)")
         paper = restore(db)

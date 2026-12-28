@@ -18,7 +18,7 @@ class WeeklyUniverse:
         self.slots = int(doc["max_symbols"])
         if not self.symbols or self.starts != sorted(set(self.starts)) or self.slots <= 0:
             raise ValueError("Invalid weekly universe schedule")
-        if any(not selected or len(selected)>self.slots for selected in self.selections):
+        if any((not selected and not doc.get("allow_empty_weeks", False)) or len(selected)>self.slots for selected in self.selections):
             raise ValueError("Invalid weekly selection size")
         if any(not symbol.endswith("USDT") for symbol in self.symbols):
             raise ValueError("Weekly replay requires USDT instruments")

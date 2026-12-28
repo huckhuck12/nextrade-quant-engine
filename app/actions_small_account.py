@@ -1,0 +1,122 @@
+"""Independent 10 USDT historical experiments with actual exchange rules."""
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+from statistics import median
+
+from app import replay, weekly_rotation
+from app.actions_market_data import bind
+from app.stress import write_json
+
+DATA = Path('/app/data')
+WINDOWS = [
+    ('2026-05-11', '2026-06-08'), ('2026-07-06', '2026-08-03'),
+    ('2026-09-07', '2026-10-05'), ('2026-11-16', '2026-12-14'),
+    ('2026-05-11', '2026-08-31'), ('2026-08-31', '2026-12-24'),
+]
+# leverage, initial first margin, initial side cap, slots, preset, drawdown stop
+CASES = [
+    (10, 1, 20, 1, '1h_4h', 50), (20, .5, 20, 1, '1h_4h', 50),
+    (20, 1, 40, 2, '1h_4h', 50), (30, .5, 40, 2, '1h_4h', 50),
+    (30, 1, 40, 1, '1h_4h', 0), (50, .5, 40, 2, '1h_4h', 50),
+    (20, 2, 40, 1, '1h_4h', 0), (50, 1, 40, 1, '1h_4h', 0),
+    (20, 1, 40, 2, '15m_1h', 50), (30, .5, 40, 2, '15m_1h', 50),
+    (50, .5, 40, 2, '15m_1h', 0), (30, 1, 40, 3, '15m_1h', 0),
+]
+
+
+def day(text):
+    return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
+
+
+def run_case(case_id, market_data):
+    leverage, margin, cap, slots, preset, stop = CASES[case_id]
+    config = json.loads(Path('/app/config/side200-compound.json').read_text())
+    minutes, filter_minutes = (60, 240) if preset == '1h_4h' else (15, 60)
+    config.update(initial_cash=10, leverage=leverage, long_first_margin=margin, short_first_margin=margin,
+                  max_notional_per_side=cap, max_one_sided_notional=cap, timeframe_preset=preset,
+                  timeframe_minutes=minutes, funding_interval_bars=480 // minutes)
+    config['entry'].update(trend_timeframe_minutes=minutes, filter_timeframe_minutes=filter_minutes)
+    config['risk'].update(gross_exposure_limit=cap*2, net_exposure_limit=cap, portfolio_stop_enabled=bool(stop),
+                          max_drawdown_pct=stop, sample_minutes=15, stop_on_maintenance=True)
+    config['sizing'].update(first_margin_pct=margin*10, side_cap_pct=cap*10, monthly_withdraw_pct=0)
+    # Selection checks the initial order after the same side cap as the strategy.
+    ranking_config = dict(config, long_first_margin=min(margin, cap/leverage))
+    market, historical = bind(market_data, day(WINDOWS[0][0]), day(WINDOWS[-1][1]))
+    tiers = json.loads((DATA / 'binance-margin-tiers.json').read_text())['brackets']
+    pool = [s for s in weekly_rotation.POOL if tiers[s][0]['initialLeverage'] >= leverage]
+    rows = []
+    output = DATA / f'small-case-{case_id}.json'
+    config_path = DATA / 'small-config.json'
+    write_json(config_path, config)
+    for index, (begin, finish) in enumerate(WINDOWS):
+        start, end = day(begin), day(finish)
+        cutoff = start - timedelta(days=start.weekday())
+        history = historical(pool, cutoff, end)
+        weeks = []
+        while cutoff < end:
+            ranked = weekly_rotation.rank(cutoff, market, history, ranking_config)
+            weeks.append(dict(start=cutoff.isoformat(), symbols=[r['symbol'] for r in ranked[:slots]]))
+            cutoff += timedelta(days=7)
+        base = dict(start=begin, end=finish, days=(end-start).days, selected=weeks)
+        if not any(week['symbols'] for week in weeks):
+            rows.append(dict(base, equity=10, return_pct=0, drawdown_pct=0, trades=0, fees=0, funding=0,
+                             targets={}, breached=False, stop=False, eligible=False))
+            continue
+        schedule = DATA / f'small-schedule-{index}.json'
+        write_json(schedule, dict(max_symbols=slots, weeks=weeks, allow_empty_weeks=True))
+        window = DATA / f'small-window-{index}.json'
+        write_json(window, dict(start=start.isoformat(), end_exclusive=end.isoformat()))
+        write_json(DATA / 'binance-portfolio-60d.json', dict(start=start.isoformat(), end_exclusive=end.isoformat(),
+                   warmup_days=14, symbols=pool, config=config))
+        report = replay.main(['--config', str(config_path), '--window', str(window), '--schedule', str(schedule)])
+        audit = report['cross_margin_audit']
+        breached = audit['first_maintenance_breach'] is not None
+        # A maintenance breach is a failed trial; conservatively score it as a lost 10U stake.
+        equity = 0 if breached else audit['final_equity']
+        rows.append(dict(base, equity=equity, marked_equity=audit['final_equity'], return_pct=(equity/10-1)*100,
+                         drawdown_pct=audit['max_drawdown_pct'], trades=report['completed_cycles'], fees=report['total_trade_fees'],
+                         funding=report['funding_net'], targets=audit['first_equity_targets'], breached=breached,
+                         stop=bool(report['stop_loss']['portfolio_trigger']), eligible=True,
+                         entries=sum(s['fills'].get('entry', 0) for s in report['symbols'].values()),
+                         below_minimum=sum(s['below_minimum'].get('entry', 0) for s in report['symbols'].values())))
+        write_json(output, dict(case_id=case_id, parameters=CASES[case_id], windows=rows))
+    write_json(output, dict(case_id=case_id, parameters=CASES[case_id], windows=rows))
+    print('SMALL_CASE', case_id, json.dumps(rows), flush=True)
+
+
+def summarize(folder):
+    cases = [json.loads(path.read_text()) for path in folder.rglob('small-case-*.json')]
+    if len(cases) != len(CASES) or any(len(case['windows']) != len(WINDOWS) for case in cases):
+        raise ValueError('Incomplete case results')
+    for case in cases:
+        rows = case['windows']
+        case['short_doubles'] = sum('2' in row['targets'] for row in rows[:4])
+        case['long_doubles'] = sum('2' in row['targets'] for row in rows[4:])
+        case['short_median_return'] = median(row['return_pct'] for row in rows[:4])
+        case['breaches'] = sum(row['breached'] for row in rows)
+    cases.sort(key=lambda case: (-case['short_doubles'], -case['long_doubles'], case['breaches'], -case['short_median_return']))
+    write_json(folder / 'small-summary.json', cases)
+    print('| Case | Leverage | First margin | Cap | Slots | Preset | Stop | 28d doubles | Long doubles | 28d median | Breaches | Long returns |')
+    print('|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---|')
+    for case in cases:
+        leverage, margin, cap, slots, preset, stop = case['parameters']
+        returns = ' / '.join(f"{row['return_pct']:+.2f}%" for row in case['windows'][4:])
+        print(f"| {case['case_id']} | {leverage} | {margin} | {cap} | {slots} | {preset} | {stop} | "
+              f"{case['short_doubles']}/4 | {case['long_doubles']}/2 | {case['short_median_return']:+.2f}% | {case['breaches']}/6 | {returns} |")
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--case', type=int, choices=range(len(CASES)))
+    parser.add_argument('--market-data', type=Path)
+    parser.add_argument('--summarize', type=Path)
+    args = parser.parse_args()
+    if args.summarize is not None:
+        summarize(args.summarize)
+    elif args.case is not None and args.market_data is not None:
+        run_case(args.case, args.market_data)
+    else:
+        parser.error('Specify a case and market data, or a summary directory')

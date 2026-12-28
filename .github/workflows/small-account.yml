@@ -1,0 +1,76 @@
+name: NexTrade 10 USDT parameter scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backtest image
+        run: docker build --tag nextrade-ci .
+      - uses: actions/checkout@v4
+        with:
+          ref: market-data
+          path: market-data
+          persist-credentials: false
+      - name: Prepare scoped fee and tier snapshots
+        env:
+          FEE_SNAPSHOT: ${{ secrets.NEXTRADE_FEE_SNAPSHOT }}
+          TIER_SNAPSHOT: ${{ secrets.NEXTRADE_TIER_SNAPSHOT }}
+        run: |
+          mkdir -p data
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          for name, path in [('FEE_SNAPSHOT', 'binance-account-fees.json'), ('TIER_SNAPSHOT', 'binance-margin-tiers.json')]:
+              raw = os.environ.get(name)
+              if not raw:
+                  raise SystemExit(f'Missing repository secret for {name}')
+              Path('data', path).write_text(json.dumps(json.loads(raw)))
+          PY
+      - name: Replay independent historical windows
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/data:/app/data" -v "$PWD/market-data:/app/market-data:ro" nextrade-ci python -m app.actions_small_account --case "$CASE" --market-data /app/market-data/binance-market.json.gz 2>&1 | tee "data/small-case-$CASE.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: small-case-${{ matrix.case }}
+          path: |
+            data/small-case-${{ matrix.case }}.json
+            data/small-case-${{ matrix.case }}.log
+          if-no-files-found: ignore
+  summarize:
+    needs: scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: small-case-*
+          path: results
+      - name: Build summary image
+        run: docker build --tag nextrade-ci .
+      - name: Rank completed cases
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD/results:/app/results" nextrade-ci python -m app.actions_small_account --summarize /app/results | tee results/small-summary.md
+          cat results/small-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: small-summary
+          path: |
+            results/small-summary.json
+            results/small-summary.md

@@ -51,6 +51,9 @@ class CrossMarginAudit:
         self.stop_drawdown_pct = stop_drawdown_pct
         self.portfolio_stop = None
         self.first_maintenance_breach = None
+        self.stop_on_maintenance = False
+        self.first_equity_targets = {}
+        self.initial_cash = float(initial_cash)
         snapshot = json.loads(Path("/app/data/binance-margin-tiers.json").read_text())
         self.tiers = snapshot["brackets"]
         scoped = Path("/app/data/binance-usdt-candidate-tiers.json")
@@ -91,6 +94,10 @@ class CrossMarginAudit:
             required_initial += notional / self.leverage
         equity = float(wallet + unrealized)
         headroom = equity - float(required_maintenance)
+        if self.first_maintenance_breach is None and headroom > 0:
+            for multiple in (2, 5, 10):
+                if equity >= multiple * self.initial_cash:
+                    self.first_equity_targets.setdefault(str(multiple), utc(timestamp // 1_000_000))
         free_margin = equity - float(required_initial)
         if headroom <= 0 and self.first_maintenance_breach is None:
             self.first_maintenance_breach = dict(timestamp=utc(timestamp // 1_000_000),
@@ -116,6 +123,10 @@ class CrossMarginAudit:
             self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000),
                                        equity=round(equity, 8), drawdown_pct=drawdown_pct,
                                        maintenance_headroom=round(headroom, 8), positions=len(positions))
+        if self.stop_on_maintenance and headroom <= 0 and positions and self.portfolio_stop is None:
+            self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000), equity=round(equity, 8),
+                                       drawdown_pct=drawdown_pct, maintenance_headroom=round(headroom, 8),
+                                       positions=len(positions), reason="maintenance_breach")
         self.headroom = min(self.headroom, headroom)
         self.min_free_margin = min(self.min_free_margin, free_margin)
         self.peak_required_maintenance = max(self.peak_required_maintenance, float(required_maintenance))
@@ -170,6 +181,7 @@ class CrossMarginAudit:
                     minimum_estimated_free_margin=round(self.min_free_margin, 8),
                     maintenance_breach_hours=self.breach_hours,
                     first_maintenance_breach=self.first_maintenance_breach,
+                    first_equity_targets=self.first_equity_targets,
                     negative_free_margin_hours=self.negative_free_margin_hours,
                     adverse_hour_slices=self.intrabar_checks,
                     independent_30pct_shock_headroom=round(self.independent_shock_headroom, 8)

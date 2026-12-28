@@ -27,7 +27,7 @@ class Sizing:
         if mode != "equity_pct":
             raise ValueError(f"Invalid {name} mode")
         value = float(config[name + "_pct"]) / 100
-        if not isfinite(value) or not 0 < value <= 1:
+        if not isfinite(value) or value <= 0 or (name == "first_margin" and value > 1):
             raise ValueError(f"Invalid {name} percentage")
         return value
 

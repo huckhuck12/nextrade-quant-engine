@@ -93,11 +93,15 @@ def main(argv=None):
     minutes = int(rules.trend_timeframe_minutes) if baseline["config"].get("timeframe_preset") else int(rules.timeframe_minutes)
     if minutes not in (15, 60):
         raise ValueError("Unsupported replay interval")
+    sample_minutes = int(portfolio_risk.get("sample_minutes", minutes))
+    if sample_minutes not in (minutes, 15) or sample_minutes > minutes or (minute is not None and sample_minutes != minutes):
+        raise ValueError("Unsupported risk sampling configuration")
     specs = exchange_info()
     engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR")))
     venue = Venue("BINANCE")
     fees, fee_checked_at, fee_proxies = account_fees(baseline["symbols"], args.fee_reference)
-    margin_audit = CrossMarginAudit(rules.initial_cash, rules.leverage, start * 1000, end * 1000, baseline["symbols"], stress=args.stress, minutes=minutes, stop_drawdown_pct=None if args.minute_only_stop else stop_limit)
+    margin_audit = CrossMarginAudit(rules.initial_cash, rules.leverage, start * 1000, end * 1000, baseline["symbols"], stress=args.stress, minutes=sample_minutes, stop_drawdown_pct=None if args.minute_only_stop else stop_limit)
+    margin_audit.stop_on_maintenance = bool(portfolio_risk.get("stop_on_maintenance", False))
     ledger = ReplayAccount(rules.initial_cash, margin_audit)
     ledger.minute_risk = minute
     funding_events = []
@@ -124,6 +128,14 @@ def main(argv=None):
             minute_bars = []
             if minute is not None:
                 strategy.minute_bar_type, minute_bars = minute.bar_data(symbol, instrument)
+            if sample_minutes < minutes:
+                strategy.minute_bar_type = BarType.from_str(f"{instrument.id}-15-MINUTE-LAST-EXTERNAL")
+                for row in candles(symbol, start * 1000, end * 1000, sample_minutes):
+                    if (row[6] + 1) % (minutes * 60000) == 0:
+                        continue
+                    prices = [instrument.make_price(float(value)) for value in row[1:5]]
+                    stamp = (row[6] + 1) * 1_000_000
+                    minute_bars.append(Bar(strategy.minute_bar_type, *prices, instrument.make_qty(float(row[5])), stamp, stamp))
             engine.add_data(minute_bars + bars)
             strategy.weekly_universe = schedule
             engine.add_strategy(strategy)
@@ -142,7 +154,7 @@ def main(argv=None):
         ledger.sample_equity()
         if minute is not None:
             minute.before_timestamp(end * 10**9 + 1, ledger.exchange, margin_audit, strategies)
-        if margin_audit.hours != (end - start) // (minutes * 60):
+        if margin_audit.hours != (end - start) // (sample_minutes * 60):
             raise RuntimeError("Incomplete cross-margin sampling")
         if ledger.events or sum(ledger.processed.values()) != len(funding_events):
             raise RuntimeError("Historical funding was not fully applied")
@@ -189,7 +201,8 @@ def main(argv=None):
                       if wins and losses else None)
         report["open_cycles"] = sum(bool(p.legs) for s in strategies.values() for p in s.sides.values())
         report["cross_margin_audit"] = margin_audit.report()
-        report["sample_minutes"] = minutes
+        report["sample_minutes"] = sample_minutes
+        report["trade_minutes"] = minutes
         if ledger.sizing is not None:
             report["withdrawals"] = ledger.sizing.payouts
             report["sizing"] = baseline["config"]["sizing"]

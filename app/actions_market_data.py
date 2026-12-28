@@ -1,12 +1,13 @@
 """Export public market observations and replay them offline."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import gzip
 import json
 from pathlib import Path
+from time import sleep
+from urllib.error import HTTPError
 
 from app import replay, replay_margin, weekly_rotation
 from app.select_binance import DAY, funding_rows, get
@@ -54,7 +55,18 @@ def five_minute_rows(symbol, start_ms, end_ms, endpoint):
     rows = []
     cursor = start_ms
     while cursor < end_ms:
-        page = get(endpoint, symbol=symbol, interval='5m', startTime=cursor, endTime=end_ms-1, limit=1000)
+        for attempt in range(4):
+            try:
+                page = get(endpoint, symbol=symbol, interval='5m', startTime=cursor, endTime=end_ms-1, limit=1000)
+            except HTTPError as error:
+                if error.code != 429 or attempt == 3:
+                    raise
+                retry_after = error.headers.get('Retry-After', '60')
+                delay = max(60, int(retry_after)) if retry_after.isdigit() else 60
+                print(f'Rate limited; waiting {delay}s before resuming {symbol}', flush=True)
+                sleep(delay)
+            else:
+                break
         if not page:
             raise ValueError(f'{symbol}: missing 5m data from {endpoint}')
         for row in page:
@@ -62,6 +74,7 @@ def five_minute_rows(symbol, start_ms, end_ms, endpoint):
                 raise ValueError(f'{symbol}: unaligned 5m data from {endpoint}')
             rows.append(row)
             cursor += interval
+        sleep(.35)
     return rows
 
 
@@ -91,10 +104,10 @@ def extend_five_minute(source, output):
         print('Exported 5m', symbol, len(bars), len(marks), flush=True)
         return symbol, part
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        for symbol, part in pool.map(fetch, weekly_rotation.POOL):
-            data['symbols'][symbol]['bars']['5'] = part['bars']
-            data['symbols'][symbol]['marks']['5'] = part['marks']
+    for symbol in weekly_rotation.POOL:
+        symbol, part = fetch(symbol)
+        data['symbols'][symbol]['bars']['5'] = part['bars']
+        data['symbols'][symbol]['marks']['5'] = part['marks']
     temp = output.with_suffix('.tmp')
     with gzip.open(temp, 'wt', encoding='utf-8', compresslevel=5) as handle:
         json.dump(data, handle, separators=(',', ':'))

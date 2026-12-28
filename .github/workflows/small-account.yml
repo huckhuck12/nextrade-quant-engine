@@ -2,9 +2,18 @@ name: NexTrade 10 USDT parameter scan
 
 on:
   workflow_dispatch:
+    inputs:
+      refine:
+        description: Run targeted small-account refinement
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  RESULT_PREFIX: ${{ inputs.refine && 'refine' || 'small' }}
+  SCAN_MODULE: ${{ inputs.refine && 'app.actions_small_refine' || 'app.actions_small_account' }}
 
 jobs:
   scan:
@@ -13,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        case: ${{ fromJSON(inputs.refine && '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]' || '[0,1,2,3,4,5,6,7,8,9,10,11]') }}
     steps:
       - uses: actions/checkout@v4
       - name: Build backtest image
@@ -43,14 +52,14 @@ jobs:
           CASE: ${{ matrix.case }}
         run: |
           set -o pipefail
-          docker run --rm -v "$PWD/data:/app/data" -v "$PWD/market-data:/app/market-data:ro" nextrade-ci python -m app.actions_small_account --case "$CASE" --market-data /app/market-data/binance-market.json.gz 2>&1 | tee "data/small-case-$CASE.log"
+          docker run --rm -v "$PWD/data:/app/data" -v "$PWD/market-data:/app/market-data:ro" nextrade-ci python -m "$SCAN_MODULE" --case "$CASE" --market-data /app/market-data/binance-market.json.gz 2>&1 | tee "data/$RESULT_PREFIX-case-$CASE.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: small-case-${{ matrix.case }}
+          name: ${{ env.RESULT_PREFIX }}-case-${{ matrix.case }}
           path: |
-            data/small-case-${{ matrix.case }}.json
-            data/small-case-${{ matrix.case }}.log
+            data/${{ env.RESULT_PREFIX }}-case-${{ matrix.case }}.json
+            data/${{ env.RESULT_PREFIX }}-case-${{ matrix.case }}.log
           if-no-files-found: ignore
   summarize:
     needs: scan
@@ -59,18 +68,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: small-case-*
+          pattern: ${{ env.RESULT_PREFIX }}-case-*
           path: results
       - name: Build summary image
         run: docker build --tag nextrade-ci .
       - name: Rank completed cases
         run: |
           set -o pipefail
-          docker run --rm -v "$PWD/results:/app/results" nextrade-ci python -m app.actions_small_account --summarize /app/results | tee results/small-summary.md
-          cat results/small-summary.md >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm -v "$PWD/results:/app/results" nextrade-ci python -m "$SCAN_MODULE" --summarize /app/results | tee "results/$RESULT_PREFIX-summary.md"
+          cat "results/$RESULT_PREFIX-summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: small-summary
+          name: ${{ env.RESULT_PREFIX }}-summary
           path: |
-            results/small-summary.json
-            results/small-summary.md
+            results/${{ env.RESULT_PREFIX }}-summary.json
+            results/${{ env.RESULT_PREFIX }}-summary.md

@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--preset', choices=['1h_4h', '15m_1h', '15m_4h'], default='1h_4h')
     parser.add_argument('--portfolio', choices=['aggressive', 'normal', 'conservative'], default='aggressive')
     parser.add_argument('--compounding', action='store_true')
+    parser.add_argument('--market-data', type=Path)
     args = parser.parse_args()
     if not args.start < args.end <= datetime.now(timezone.utc) or (args.end - args.start).days > 366:
         parser.error('Use a completed historical window of 1–366 days')
@@ -47,12 +48,17 @@ def main():
 
     # At a midweek start, use the decision from the preceding Monday.
     cutoff = args.start - timedelta(days=args.start.weekday())
-    market = exchange_info()
+    market_reader, history_reader = exchange_info, inputs
+    if args.market_data:
+        from app.actions_market_data import bind
+        market, history_reader = bind(args.market_data, args.start, args.end)
+        market_reader = lambda: market
+    market = market_reader()
     for symbol in symbols:
         spec = market[symbol]
         if (spec['underlyingType'], spec['contractType'], spec['quoteAsset'], spec['marginAsset']) != ('COIN', 'PERPETUAL', 'USDT', 'USDT'):
             raise ValueError(f'{symbol}: unexpected contract type')
-    historical = inputs(symbols, cutoff, args.end) if args.portfolio != 'normal' else None
+    historical = history_reader(symbols, cutoff, args.end) if args.portfolio != 'normal' else None
     weeks = []
     while cutoff < args.end:
         ranking = rank(cutoff, market, historical, config) if historical is not None else []

@@ -153,6 +153,24 @@
 
 截至行情包末期的 60 天日均振幅，BTC 5.15%、ETH 5.98%、SOL 6.17%、HYPE 7.62%、UNI 8.24%、NEAR 9.25%、ADA 6.29%。BTC 有显著波动性，但该时点按合约最小数量及最小名义金额取整后，最小市场订单名义金额约 94.08U，30x 首单 0.5U（15U 名义）和 50x 首单 1U（50U 名义）均无法满足。合约交易规则及币价变动后应重新检查。
 
+## 三套持续模拟盘
+
+服务器 `/home/ubuntu/nextrade-nautilus` 下的 Docker Compose `small-paper` profile 管理独立的 A、B、C 模拟盘及合并通知服务。2026-12-28 UTC 已启动三套运行实例，均连接七个实时行情流并完成首次选币、启动入场判断；首次判断没有开仓信号。原 500U 模拟盘独立运行。
+
+| 实例 | 参数文件 | 数据目录 | 杠杆 / 首单比例 | 评分 / 换榜 | 组合限制模式 |
+|---|---|---|---|---|---|
+| A | `config/paper-small-a.json` | `data/paper-small-a` | 30x / 5% | 原评分 / 3 天 | 固定 80U 总、40U 净 |
+| B | `config/paper-small-b.json` | `data/paper-small-b` | 50x / 10% | 逆转优先 / 7 天 | 权益 1600% 总、800% 净 |
+| C | `config/paper-small-c.json` | `data/paper-small-c` | 50x / 7.5% | 原评分 / 3 天 | 权益 1600% 总、800% 净 |
+
+每套从 10U 独立起步，15m 入场、1h 方向过滤，通过公共行情流每秒标记价更新风险；最多三个交易对。每 3 天换榜按固定 UTC 日历锚点推进，每周则按周一 UTC 零点推进，也可以配置每日。换榜历史写入各自 SQLite 事件记录，重启时重放历史事件恢复账户状态。首次运行的选币分别为 A（HYPE、UNI、ADA）、B（HYPE、ADA、UNI）、C（HYPE、UNI、ETH）。实际订单仍需满足最新合约规则。
+
+模拟账户权益达到 20U 后全平、模拟提出 10U，随后恢复交易；累计提出 10U 后开启 100U 账户止盈。三套均已在网络隔离的独立容器中通过虚拟资金划拨验证该执行逻辑。持续运行中的真实行情达标事件仍需观察。
+
+`dingtalk-small` 将三账户的选币、出入场、加减仓、模拟提款、全仓止损和账户状态通知按批汇总，同一条消息中以账户名称区分，首次三账户通知已送达。原 500U 通知服务独立运行。
+
+服务器启动方式：`docker compose --profile small-paper build paper-small-a`，随后 `docker compose --profile small-paper up -d --no-deps paper-small-a paper-small-b paper-small-c dingtalk-small`。各账户 `status.json` 可查看当前选币、权益、持仓、已提资金、总财富和行情心跳。
+
 ## 复现与来源
 
 在 GitHub Actions 中运行 `NexTrade 10 USDT parameter scan`。默认执行第一轮，启用 `refine` 后执行第二轮。详情见 [GitHub Actions 历史回测](github-backtest.md)。

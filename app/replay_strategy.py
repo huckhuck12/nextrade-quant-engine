@@ -9,7 +9,7 @@ from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.trading.strategy import Strategy
 
 sys.path.insert(0, "/app/research")
-from core import (Leg, Position, add_notional, add_trigger, burn_amount,
+from core import (Leg, Position, TrendSignalState, add_notional, add_trigger, burn_amount,
                   entry_signal, first_order_notional, take_profit_trigger)
 
 
@@ -46,6 +46,7 @@ class NexTradeReplayStrategy(Strategy):
         self.burn_queue = {}
         self.closes = []
         self.filter_closes = []
+        self.trend = TrendSignalState(rules)
         self.fills = Counter()
         self.orders_completed = Counter()
         self.rejections = Counter()
@@ -62,6 +63,13 @@ class NexTradeReplayStrategy(Strategy):
             self.subscribe_bars(self.protection_bar)
         if self.minute_bar_type is not None:
             self.subscribe_bars(self.minute_bar_type)
+
+    def entry_direction(self):
+        rules = self.rules
+        if (rules.use_trend and not rules.use_td_reversal and not rules.use_macd
+                and self.trend.periods == (rules.ema_fast, rules.ema_signal, rules.ema_slow)):
+            return self.trend.direction()
+        return entry_signal(self.closes, rules, self.filter_closes)
 
     def submit(self, side, kind, amount, price, reductions=(), force_close=False):
         if force_close:
@@ -108,20 +116,22 @@ class NexTradeReplayStrategy(Strategy):
             self.exposure.prices[self.instrument.id] = price
             if bar.ts_event <= self.start_ns:
                 return
-            signal = entry_signal(self.closes, self.rules, self.filter_closes) if startup else None
+            signal = self.entry_direction() if startup else None
             selected = startup and self.weekly_universe.selected(self.instrument.raw_symbol.value, bar.ts_event)
         else:
             self.exposure.prices[self.instrument.id] = price
             previous = self.closes[-1] if self.closes else price
             self.closes.append(price)
-            if bar.ts_event % (self.rules.filter_timeframe_minutes * 60 * 10**9) == 0:
+            filter_close = bar.ts_event % (self.rules.filter_timeframe_minutes * 60 * 10**9) == 0
+            if filter_close:
                 self.filter_closes.append(price)
+            self.trend.append(price, filter_close)
             if bar.ts_event <= self.start_ns:
                 return
             if all(position.legs for position in self.sides.values()):
                 self.overlap_bars += 1
             selected = self.weekly_universe is None or self.weekly_universe.selected(self.instrument.raw_symbol.value, bar.ts_event)
-            signal = entry_signal(self.closes, self.rules, self.filter_closes)
+            signal = self.entry_direction()
         for side, direction in (("long", 1), ("short", -1)):
             if any(item.side == side for item in self.pending.values()):
                 continue

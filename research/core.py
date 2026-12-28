@@ -272,6 +272,41 @@ def ema4_direction(values: list[float]) -> int:
     return 0
 
 
+class TrendSignalState:
+    """Incremental EMA calculation with the same seed and recurrence as trend_signal."""
+
+    def __init__(self, config: Config):
+        self.periods = (config.ema_fast, config.ema_signal, config.ema_slow)
+        self.alphas = tuple(2 / (period + 1) for period in self.periods)
+        self.fast = self.slow = None
+        self.signal_values = []
+        self.count = self.slow_count = 0
+
+    @staticmethod
+    def next_ema(previous, value, alpha):
+        return value if previous is None else alpha * value + (1-alpha) * previous
+
+    def append(self, price, filter_close):
+        self.count += 1
+        self.fast = self.next_ema(self.fast, price, self.alphas[0])
+        previous = self.signal_values[-1] if self.signal_values else None
+        self.signal_values.append(self.next_ema(previous, price, self.alphas[1]))
+        self.signal_values = self.signal_values[-3:]
+        if filter_close:
+            self.slow_count += 1
+            self.slow = self.next_ema(self.slow, price, self.alphas[2])
+
+    def direction(self):
+        if self.count < max(self.periods[:2]) + 2 or self.slow_count < self.periods[2]:
+            return 0
+        direction = ema4_direction(self.signal_values)
+        if self.fast > self.slow and direction > 0:
+            return 1
+        if self.fast < self.slow and direction < 0:
+            return -1
+        return 0
+
+
 def trend_signal(closes: list[float], config: Config, filter_closes: list[float] | None = None) -> int:
     """EMA10/EMA60 filter with EMA4 direction.
 

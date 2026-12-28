@@ -33,7 +33,7 @@ def day(text):
 
 def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5,
              ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None,
-             compound_exposure=False):
+             compound_exposure=False, account_take_profit=None, withdrawal_steps=None):
     parameters = CASES[case_id] if parameters is None else parameters
     windows = WINDOWS if windows is None else windows
     leverage, margin, cap, slots, preset, stop = parameters
@@ -49,6 +49,10 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
     if compound_exposure:
         config['sizing'].update(gross_exposure_mode='equity_pct', gross_exposure_pct=cap*20,
                                 net_exposure_mode='equity_pct', net_exposure_pct=cap*10)
+    if account_take_profit is not None:
+        config['risk']['account_take_profit_equity'] = account_take_profit
+    if withdrawal_steps:
+        config['sizing']['equity_withdrawal_steps'] = withdrawal_steps
     # Selection checks the initial order after the same side cap as the strategy.
     ranking_config = dict(config, long_first_margin=min(margin, cap/leverage))
     market, historical = bind(market_data, day(min(start for start, _ in windows)), day(max(end for _, end in windows)))
@@ -74,7 +78,8 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
         if not any(week['symbols'] for week in weeks):
             rows.append(dict(base, equity=10, return_pct=0, drawdown_pct=0, trades=0, fees=0, funding=0,
                              targets={}, breached=False, stop=False, eligible=False, entries=0, below_minimum=0,
-                             average_initial_margin_utilization_pct=0, average_active_symbols=0, peak_active_symbols=0))
+                             average_initial_margin_utilization_pct=0, average_active_symbols=0, peak_active_symbols=0,
+                             account_equity=10, withdrawn=0, withdrawals=[], wealth_targets={}, stop_reason=None, open_cycles=0))
             continue
         schedule = DATA / f'small-schedule-{index}.json'
         write_json(schedule, dict(max_symbols=slots, weeks=weeks, allow_empty_weeks=True))
@@ -86,19 +91,25 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
         audit = report['cross_margin_audit']
         breached = audit['first_maintenance_breach'] is not None
         # A maintenance breach is a failed trial; conservatively score it as a lost 10U stake.
-        equity = 0 if breached else audit['final_equity']
+        account_equity = 0 if breached else audit['final_equity']
+        equity = account_equity + audit['withdrawn']
+        trigger = report['stop_loss']['portfolio_trigger']
         rows.append(dict(base, equity=equity, marked_equity=audit['final_equity'], return_pct=(equity/10-1)*100,
                          drawdown_pct=audit['max_drawdown_pct'], trades=report['completed_cycles'], fees=report['total_trade_fees'],
                          funding=report['funding_net'], targets=audit['first_equity_targets'], breached=breached,
-                         stop=bool(report['stop_loss']['portfolio_trigger']), eligible=True,
+                         stop=bool(trigger), stop_reason=trigger.get('reason') if trigger else None, eligible=True,
+                         account_equity=account_equity, withdrawn=audit['withdrawn'], withdrawals=report.get('withdrawals', []),
+                         wealth_targets=audit['first_wealth_targets'], open_cycles=report['open_cycles'],
                          average_initial_margin_utilization_pct=audit['average_initial_margin_utilization_pct'],
                          average_active_symbols=audit['average_active_symbols'], peak_active_symbols=audit['peak_active_symbols'],
                          entries=sum(s['fills'].get('entry', 0) for s in report['symbols'].values()),
                          below_minimum=sum(s['below_minimum'].get('entry', 0) for s in report['symbols'].values())))
         write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
-                                compound_exposure=compound_exposure, windows=rows))
+                                compound_exposure=compound_exposure, account_take_profit=account_take_profit,
+                                withdrawal_steps=withdrawal_steps, windows=rows))
     write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
-                            compound_exposure=compound_exposure, windows=rows))
+                            compound_exposure=compound_exposure, account_take_profit=account_take_profit,
+                            withdrawal_steps=withdrawal_steps, windows=rows))
     print('SMALL_CASE', case_id, len(rows), 'windows completed', flush=True)
 
 

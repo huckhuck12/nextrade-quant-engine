@@ -95,11 +95,12 @@ class NexTradeReplayStrategy(Strategy):
     def on_bar(self, bar):
         price = float(bar.close)
         if self.minute_bar_type is not None and bar.bar_type == self.minute_bar_type:
-            if self.margin_audit.portfolio_stop is not None:
+            if self.margin_audit.portfolio_stop is not None or self.margin_audit.payout_pending is not None:
                 occupied = {item.side for item in self.pending.values()}
                 for side, position in self.sides.items():
                     if position.legs and side not in occupied:
-                        self.stop_position(side, position, price, "portfolio_stop")
+                        reason = "portfolio_stop" if self.margin_audit.portfolio_stop is not None else "portfolio_payout"
+                        self.stop_position(side, position, price, reason)
             return
         intraday = getattr(self, "protection_bar", None) is not None and bar.bar_type == self.protection_bar
         startup = intraday and getattr(self, "startup_entry", False)
@@ -125,9 +126,10 @@ class NexTradeReplayStrategy(Strategy):
             if any(item.side == side for item in self.pending.values()):
                 continue
             position = self.sides[side]
-            if self.margin_audit.portfolio_stop is not None:
+            if self.margin_audit.portfolio_stop is not None or self.margin_audit.payout_pending is not None:
                 if position.legs:
-                    self.stop_position(side, position, price, "portfolio_stop")
+                    reason = "portfolio_stop" if self.margin_audit.portfolio_stop is not None else "portfolio_payout"
+                    self.stop_position(side, position, price, reason)
                 continue
             if position.legs and position.stop_loss_trigger(price, self.rules):
                 self.stop_position(side, position, price, "position_stop")

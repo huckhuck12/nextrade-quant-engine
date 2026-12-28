@@ -2,6 +2,7 @@
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from math import isfinite
 import json
 from pathlib import Path
 from urllib.parse import urlencode
@@ -43,16 +44,23 @@ def maintenance(notional, tiers):
 
 
 class CrossMarginAudit:
-    def __init__(self, initial_cash, leverage, start_ms, end_ms, symbols, stress=False, stop_drawdown_pct=None, minutes=60):
+    def __init__(self, initial_cash, leverage, start_ms, end_ms, symbols, stress=False, stop_drawdown_pct=None, minutes=60,
+                 take_profit_equity=None):
         self.minutes = minutes
         self.stress = stress
         if stop_drawdown_pct is not None and not 0 < stop_drawdown_pct < 100:
             raise ValueError("Portfolio drawdown stop must be between 0 and 100 percent")
         self.stop_drawdown_pct = stop_drawdown_pct
         self.portfolio_stop = None
+        if take_profit_equity is not None and (not isfinite(take_profit_equity) or take_profit_equity <= initial_cash):
+            raise ValueError("Account take-profit equity must exceed initial cash")
+        self.take_profit_equity = take_profit_equity
+        self.payout_pending = None
+        self.withdrawn = 0.0
         self.first_maintenance_breach = None
         self.stop_on_maintenance = False
         self.first_equity_targets = {}
+        self.first_wealth_targets = {}
         self.initial_cash = float(initial_cash)
         snapshot = json.loads(Path("/app/data/binance-margin-tiers.json").read_text())
         self.tiers = snapshot["brackets"]
@@ -101,8 +109,11 @@ class CrossMarginAudit:
             for multiple in (2, 5, 10):
                 if equity >= multiple * self.initial_cash:
                     self.first_equity_targets.setdefault(str(multiple), utc(timestamp // 1_000_000))
+                if equity + self.withdrawn >= multiple * self.initial_cash:
+                    self.first_wealth_targets.setdefault(str(multiple), utc(timestamp // 1_000_000))
         free_margin = equity - float(required_initial)
-        if headroom <= 0 and self.first_maintenance_breach is None:
+        breached = headroom <= 0 and (bool(positions) or equity < 0)
+        if breached and self.first_maintenance_breach is None:
             self.first_maintenance_breach = dict(timestamp=utc(timestamp // 1_000_000),
                 equity=round(equity, 8), wallet=float(wallet), maintenance=float(required_maintenance),
                 headroom=round(headroom, 8), positions=open_legs)
@@ -113,7 +124,7 @@ class CrossMarginAudit:
         week["last_equity"]=equity
         week["minimum_equity"]=min(week["minimum_equity"],equity)
         week["minimum_headroom"]=min(week["minimum_headroom"],headroom)
-        week["breach_hours"]+=int(headroom<=0)
+        week["breach_hours"]+=int(breached)
         active_symbols=len({position.instrument_id for position in positions})
         week["peak_active_symbols"]=max(week.get("peak_active_symbols",0),active_symbols)
         self.active_symbol_sum += active_symbols
@@ -123,21 +134,24 @@ class CrossMarginAudit:
         self.end_equity = equity
         self.minimum_equity = min(equity, self.minimum_equity)
         self.peak_equity = max(equity, self.peak_equity)
-        drawdown_pct = 100 * (self.peak_equity - equity) / self.peak_equity
+        drawdown_pct = 100 * (self.peak_equity - equity) / self.peak_equity if self.peak_equity > 0 else 0
         self.max_drawdown = max(self.max_drawdown, drawdown_pct)
         if (self.stop_drawdown_pct is not None and self.portfolio_stop is None and positions
                 and drawdown_pct >= self.stop_drawdown_pct):
             self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000),
                                        equity=round(equity, 8), drawdown_pct=drawdown_pct,
-                                       maintenance_headroom=round(headroom, 8), positions=len(positions))
+                                       maintenance_headroom=round(headroom, 8), positions=len(positions), reason="drawdown")
         if self.stop_on_maintenance and headroom <= 0 and positions and self.portfolio_stop is None:
             self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000), equity=round(equity, 8),
                                        drawdown_pct=drawdown_pct, maintenance_headroom=round(headroom, 8),
                                        positions=len(positions), reason="maintenance_breach")
+        if self.take_profit_equity is not None and self.portfolio_stop is None and headroom > 0 and equity >= self.take_profit_equity:
+            self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000), equity=round(equity, 8),
+                                       positions=len(positions), reason="account_take_profit")
         self.headroom = min(self.headroom, headroom)
         self.min_free_margin = min(self.min_free_margin, free_margin)
         self.peak_required_maintenance = max(self.peak_required_maintenance, float(required_maintenance))
-        self.breach_hours += int(headroom <= 0)
+        self.breach_hours += int(breached)
         self.negative_free_margin_hours += int(free_margin < 0)
         self.hours += 1
         self.last_timestamp = timestamp
@@ -192,6 +206,8 @@ class CrossMarginAudit:
                     maintenance_breach_hours=self.breach_hours,
                     first_maintenance_breach=self.first_maintenance_breach,
                     first_equity_targets=self.first_equity_targets,
+                    first_wealth_targets=self.first_wealth_targets,
+                    withdrawn=round(self.withdrawn, 8), total_wealth=round(self.end_equity + self.withdrawn, 8),
                     negative_free_margin_hours=self.negative_free_margin_hours,
                     adverse_hour_slices=self.intrabar_checks,
                     independent_30pct_shock_headroom=round(self.independent_shock_headroom, 8)

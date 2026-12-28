@@ -23,6 +23,17 @@ class Sizing:
         self.watermark = float(rules.initial_cash)
         self.payouts = []
         self.last_month = None
+        self.withdrawal_steps = [(float(step["equity"]), float(step["amount"]))
+                                 for step in config.get("equity_withdrawal_steps", [])]
+        thresholds = [equity for equity, _ in self.withdrawal_steps]
+        if thresholds != sorted(set(thresholds)) or any(
+            not isfinite(equity) or not isfinite(amount) or not 0 < amount <= equity - float(rules.initial_cash)
+            for equity, amount in self.withdrawal_steps
+        ):
+            raise ValueError("Equity withdrawal steps must increase and preserve initial trading capital")
+        if self.withdraw and self.withdrawal_steps:
+            raise ValueError("Choose monthly or equity milestone withdrawals")
+        self.next_step = 0
 
     @staticmethod
     def ratio(config, name):
@@ -56,6 +67,9 @@ class Sizing:
 
     def settle(self, ledger, cash, positions):
         audit = ledger.margin_audit
+        if self.withdrawal_steps:
+            self.settle_milestone(ledger, cash, positions)
+            return
         if not self.withdraw or ledger.timestamp <= audit.start_ns or audit.portfolio_stop:
             return
         dt = datetime.fromtimestamp(ledger.timestamp / 1e9, timezone.utc)
@@ -70,10 +84,37 @@ class Sizing:
         amount = round(min(excess*self.withdraw, available), 8)
         if amount <= 0:
             return
+        self.withdraw_cash(ledger, amount, dt, "monthly")
+        self.watermark = audit.end_equity
+
+    def settle_milestone(self, ledger, cash, positions):
+        audit = ledger.margin_audit
+        if audit.first_maintenance_breach is not None:
+            audit.payout_pending = None
+            return
+        if audit.payout_pending is None and audit.portfolio_stop is None and self.next_step < len(self.withdrawal_steps):
+            threshold, requested = self.withdrawal_steps[self.next_step]
+            if audit.end_equity >= threshold:
+                audit.payout_pending = dict(equity=threshold, amount=requested, timestamp=ledger.timestamp)
+        if audit.payout_pending is None or positions or any(strategy.pending for strategy in ledger.strategies.values()):
+            return
+        step = audit.payout_pending
+        # Settle against actual cash after the closing fills, including fees.
+        amount = round(max(0, min(step["amount"], float(cash))), 8)
+        dt = datetime.fromtimestamp(ledger.timestamp / 1e9, timezone.utc)
+        if amount > 0:
+            self.withdraw_cash(ledger, amount, dt, "milestone", step["equity"])
+        if audit.end_equity <= 0 and audit.portfolio_stop is None:
+            audit.portfolio_stop = dict(timestamp=dt.isoformat(), equity=0, reason="funds_withdrawn")
+        self.next_step += 1
+        audit.payout_pending = None
+
+    def withdraw_cash(self, ledger, amount, dt, reason, threshold=None):
+        audit = ledger.margin_audit
         ledger.exchange.adjust_account(Money(-Decimal(str(amount)), USDT))
-        self.watermark = audit.end_equity - amount
         audit.peak_equity -= amount
         audit.end_equity -= amount
+        audit.withdrawn += amount
         ledger.peak -= amount
         ledger.equity -= amount
-        self.payouts.append(dict(at=dt.isoformat(), amount=amount, equity=ledger.equity))
+        self.payouts.append(dict(at=dt.isoformat(), amount=amount, equity=ledger.equity, reason=reason, threshold=threshold))

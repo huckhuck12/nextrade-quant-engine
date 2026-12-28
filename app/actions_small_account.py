@@ -33,7 +33,7 @@ def day(text):
 
 def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5,
              ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None,
-             compound_exposure=False, account_take_profit=None, withdrawal_steps=None):
+             compound_exposure=False, account_take_profit=None, withdrawal_steps=None, take_profit_min_withdrawn=0):
     parameters = CASES[case_id] if parameters is None else parameters
     windows = WINDOWS if windows is None else windows
     leverage, margin, cap, slots, preset, stop = parameters
@@ -51,6 +51,7 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
                                 net_exposure_mode='equity_pct', net_exposure_pct=cap*10)
     if account_take_profit is not None:
         config['risk']['account_take_profit_equity'] = account_take_profit
+        config['risk']['account_take_profit_min_withdrawn'] = take_profit_min_withdrawn
     if withdrawal_steps:
         config['sizing']['equity_withdrawal_steps'] = withdrawal_steps
     # Selection checks the initial order after the same side cap as the strategy.
@@ -106,10 +107,10 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
                          below_minimum=sum(s['below_minimum'].get('entry', 0) for s in report['symbols'].values())))
         write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
                                 compound_exposure=compound_exposure, account_take_profit=account_take_profit,
-                                withdrawal_steps=withdrawal_steps, windows=rows))
+                                withdrawal_steps=withdrawal_steps, take_profit_min_withdrawn=take_profit_min_withdrawn, windows=rows))
     write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
                             compound_exposure=compound_exposure, account_take_profit=account_take_profit,
-                            withdrawal_steps=withdrawal_steps, windows=rows))
+                            withdrawal_steps=withdrawal_steps, take_profit_min_withdrawn=take_profit_min_withdrawn, windows=rows))
     print('SMALL_CASE', case_id, len(rows), 'windows completed', flush=True)
 
 

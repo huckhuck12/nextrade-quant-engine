@@ -101,7 +101,8 @@ def main(argv=None):
     venue = Venue("BINANCE")
     fees, fee_checked_at, fee_proxies = account_fees(baseline["symbols"], args.fee_reference)
     margin_audit = CrossMarginAudit(rules.initial_cash, rules.leverage, start * 1000, end * 1000, baseline["symbols"], stress=args.stress, minutes=sample_minutes, stop_drawdown_pct=None if args.minute_only_stop else stop_limit,
-                                   take_profit_equity=portfolio_risk.get("account_take_profit_equity"))
+                                   take_profit_equity=portfolio_risk.get("account_take_profit_equity"),
+                                   take_profit_min_withdrawn=portfolio_risk.get("account_take_profit_min_withdrawn", 0))
     margin_audit.stop_on_maintenance = bool(portfolio_risk.get("stop_on_maintenance", False))
     ledger = ReplayAccount(rules.initial_cash, margin_audit)
     ledger.minute_risk = minute

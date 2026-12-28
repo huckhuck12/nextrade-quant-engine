@@ -45,7 +45,7 @@ def maintenance(notional, tiers):
 
 class CrossMarginAudit:
     def __init__(self, initial_cash, leverage, start_ms, end_ms, symbols, stress=False, stop_drawdown_pct=None, minutes=60,
-                 take_profit_equity=None):
+                 take_profit_equity=None, take_profit_min_withdrawn=0):
         self.minutes = minutes
         self.stress = stress
         if stop_drawdown_pct is not None and not 0 < stop_drawdown_pct < 100:
@@ -55,6 +55,9 @@ class CrossMarginAudit:
         if take_profit_equity is not None and (not isfinite(take_profit_equity) or take_profit_equity <= initial_cash):
             raise ValueError("Account take-profit equity must exceed initial cash")
         self.take_profit_equity = take_profit_equity
+        if not isfinite(take_profit_min_withdrawn) or take_profit_min_withdrawn < 0:
+            raise ValueError("Account take-profit withdrawal prerequisite must be nonnegative")
+        self.take_profit_min_withdrawn = take_profit_min_withdrawn
         self.payout_pending = None
         self.withdrawn = 0.0
         self.first_maintenance_breach = None
@@ -145,7 +148,8 @@ class CrossMarginAudit:
             self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000), equity=round(equity, 8),
                                        drawdown_pct=drawdown_pct, maintenance_headroom=round(headroom, 8),
                                        positions=len(positions), reason="maintenance_breach")
-        if self.take_profit_equity is not None and self.portfolio_stop is None and headroom > 0 and equity >= self.take_profit_equity:
+        if (self.take_profit_equity is not None and self.portfolio_stop is None and headroom > 0
+                and equity >= self.take_profit_equity and self.withdrawn + 1e-8 >= self.take_profit_min_withdrawn):
             self.portfolio_stop = dict(timestamp=utc(timestamp // 1_000_000), equity=round(equity, 8),
                                        positions=len(positions), reason="account_take_profit")
         self.headroom = min(self.headroom, headroom)

@@ -21,17 +21,18 @@ POLICIES = [('hold', None, []), ('lock20', 20, []), ('lock50', 50, []), ('lock10
 CASES = list(product(BASE_IDS, POLICIES))
 
 
-def run_payout(case_id, market_data):
-    base_id, (policy, target, steps) = CASES[case_id]
+def run_payout(case_id, market_data, cases=CASES, prefix='payout', take_profit_min_withdrawn=0):
+    base_id, (policy, target, steps) = cases[case_id]
     (leverage, margin, cap, stop), compound, profile = AGGRESSIVE_CASES[base_id]
     days = 3 if profile == 'baseline' else 7
     scorer = None if profile == 'baseline' else partial(alternative_score, profile=profile)
     run_case(case_id, market_data, parameters=(leverage, margin, cap, 3, '15m_1h', stop),
-             windows=WINDOWS, output=DATA / f'payout-case-{case_id}.json',
+             windows=WINDOWS, output=DATA / f'{prefix}-case-{case_id}.json',
              ranker=partial(weekly_rotation.rank, score=scorer), rebalance_days=days,
              selection=dict(profile=profile, days=days, base_id=base_id, policy=policy),
              compound_exposure=compound, account_take_profit=target,
-             withdrawal_steps=[dict(equity=equity, amount=amount) for equity, amount in steps])
+             withdrawal_steps=[dict(equity=equity, amount=amount) for equity, amount in steps],
+             take_profit_min_withdrawn=take_profit_min_withdrawn)
 
 
 def recovery_days(row):
@@ -58,9 +59,9 @@ def outcomes(rows):
                 profit_locked=sum(row['stop_reason'] == 'account_take_profit' and row['open_cycles'] == 0 and not row['breached'] for row in rows))
 
 
-def summarize(folder):
-    cases = [json.loads(path.read_text()) for path in folder.rglob('payout-case-*.json')]
-    if sorted(case['case_id'] for case in cases) != list(range(len(CASES))):
+def summarize(folder, expected_cases=CASES, prefix='payout'):
+    cases = [json.loads(path.read_text()) for path in folder.rglob(f'{prefix}-case-*.json')]
+    if sorted(case['case_id'] for case in cases) != list(range(len(expected_cases))):
         raise ValueError('Incomplete payout scan')
     for case in cases:
         if [(row['start'], row['end']) for row in case['windows']] != WINDOWS:
@@ -70,8 +71,8 @@ def summarize(folder):
         case['all'] = outcomes(case['windows'])
     cases.sort(key=lambda case: (-case['training']['final_doubles'], -case['training']['median_wealth'],
                                  case['training']['near_loss'], case['case_id']))
-    finalists = list(dict.fromkeys([case['case_id'] for case in cases[:4]] + [index for index, (_, p) in enumerate(CASES) if p[0] == 'hold']))
-    write_json(folder / 'payout-summary.json', dict(cases=cases, finalists=finalists))
+    finalists = list(dict.fromkeys([case['case_id'] for case in cases[:4]] + [index for index, (_, p) in enumerate(expected_cases) if p[0] == 'hold']))
+    write_json(folder / f'{prefix}-summary.json', dict(cases=cases, finalists=finalists))
     print('| ID | Base | Policy | Train final 2x | Train median wealth | Validation final 2x | All recovered | All locked | All final 5x/10x | Breaches | Long account | Long withdrawn | Long total |')
     print('|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
     for case in cases:

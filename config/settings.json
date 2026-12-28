@@ -1,0 +1,18 @@
+{
+  "mode": "paper",
+  "venue": "BINANCE",
+  "account_type": "MARGIN",
+  "oms_type": "HEDGING",
+  "initial_cash": 500.0,
+  "currency": "USDT",
+  "leverage": 20,
+  "first_margin": 10.0,
+  "max_notional_per_side": 500.0,
+  "timeframe": "1-HOUR",
+  "filter_timeframe": "4-HOUR",
+  "take_profit_pct": 0.015,
+  "trading_fee_rate": 0.00055,
+  "funding_rate_per_8h": 0.0001,
+  "symbols": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "HYPEUSDT"],
+  "live_enabled": false
+}

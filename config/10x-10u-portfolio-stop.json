@@ -1,0 +1,119 @@
+{
+  "timeframe_minutes": 60,
+  "initial_cash": 500.0,
+  "margin_mode": "cross",
+  "maintenance_margin_rate": 0.005,
+  "maintenance_deduction": 0.0,
+  "fee_reserve_rate": 0.0,
+  "trading_fee_rate": 0.00055,
+  "funding_rate_per_8h": 0.0001,
+  "funding_interval_bars": 8,
+  "leverage": 10,
+  "safety_multiplier": 1.0,
+  "long_first_margin": 10,
+  "short_first_margin": 10,
+  "entry_mode": "trend",
+  "timeframe_preset": "1h_4h",
+  "ema_fast": 10,
+  "ema_signal": 4,
+  "ema_slow": 60,
+  "signal_confirmation": "close",
+  "entry": {
+    "use_trend": true,
+    "use_td_reversal": false,
+    "use_macd": false,
+    "signal_execution": "next_bar_open",
+    "trend_timeframe_minutes": 15,
+    "filter_timeframe_minutes": 60,
+    "filter_enabled": true,
+    "td_ema_period": 60,
+    "td_amplitude_pct": 4.0,
+    "td_consecutive_bars": 1,
+    "macd_fast": 12,
+    "macd_slow": 26,
+    "macd_signal": 9,
+    "combine_mode": "any"
+  },
+  "add_position": true,
+  "add_spacing_pct": 0.01,
+  "add_multiplier_mode": "fixed",
+  "add_multiplier": 1.0,
+  "martingale_sequence": [
+    2,
+    4,
+    8,
+    16,
+    32,
+    64
+  ],
+  "fibonacci_sequence": [
+    1,
+    2,
+    3,
+    5,
+    8,
+    13,
+    21,
+    34,
+    55
+  ],
+  "max_adds": 12,
+  "max_online_legs": 7,
+  "min_order_notional": 0.0,
+  "quantity_step": 0.0,
+  "max_notional_per_side": 500.0,
+  "add_spacing_basis": "last_leg_price",
+  "max_one_sided_notional": 500.0,
+  "single_side_action": "stop_new_adds",
+  "anti_cascade": {
+    "enabled": true,
+    "bar_move_pct": 2.0
+  },
+  "take_profit_mode": "aggregate",
+  "take_profit_pct": 1.5,
+  "aggregate_first_order_ratio": 0.1,
+  "aggregate_close_mode": "partial",
+  "exit": {
+    "priority": [
+      "take_profit",
+      "burn",
+      "stop_loss"
+    ],
+    "pseudo_guidance": true,
+    "whole_guidance": false,
+    "reverse_take_profit": false,
+    "reverse_tp_entry_timeframe_minutes": 240,
+    "reverse_tp_exit_timeframe_minutes": 60,
+    "trailing_enabled": false,
+    "trailing_activation_pct": 1.5,
+    "trailing_callback_pct": 30.0,
+    "stop_loss_enabled": false,
+    "stop_loss_pct": 30.0
+  },
+  "trailing_stop": {
+    "enabled": false,
+    "activation_pct": 1.5,
+    "callback_pct": 30.0
+  },
+  "burn": {
+    "enabled": true,
+    "profit_ratio": 0.5,
+    "mode": "reduce_to_ratio",
+    "target_remaining_ratio": 0.3,
+    "scope": "symbol",
+    "min_profit": 0.0,
+    "priority": "after_take_profit"
+  },
+  "ai": {
+    "enabled": false,
+    "lookback_bars": 96,
+    "minimum_wait_bars": 4,
+    "stop_loss_enabled": false,
+    "stop_loss_amount": 0.0
+  },
+  "risk": {
+    "max_drawdown_pct": 30.0,
+    "allow_new_adds_after_drawdown": false,
+    "portfolio_stop_enabled": true
+  }
+}

@@ -1,0 +1,10 @@
+.env*
+*.sqlite
+*.sqlite-*
+*.log
+__pycache__/
+*.pyc
+data/
+.pytest_cache/
+
+nextrade-nautilus-upload.zip

@@ -1,0 +1,42 @@
+services:
+  backtest:
+    build: .
+    image: nextrade-nautilus:latest
+    command: ["python", "-m", "app.baseline"]
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data
+  paper-fees:
+    image: nextrade-nautilus:latest
+    command: ["python", "binance_fees.py", "--paper"]
+    volumes:
+      - ./binance_fees.py:/app/binance_fees.py:ro
+      - ./.env.binance:/app/.env.binance:ro
+      - ./data:/app/data
+  paper:
+    depends_on:
+      paper-fees:
+        condition: service_completed_successfully
+    image: nextrade-nautilus:latest
+    command: ["python", "-m", "app.paper"]
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data
+    restart: unless-stopped
+  dingtalk:
+    image: nextrade-nautilus:latest
+    command: ["python", "-m", "app.dingtalk"]
+    volumes:
+      - ./.env.dingtalk:/app/.env.dingtalk:ro
+      - ./data/paper-aggressive:/app/data/paper-aggressive
+    restart: unless-stopped
+  live:
+    image: nextrade-nautilus:latest
+    command: ["python", "-m", "app.main", "--mode", "live"]
+    env_file:
+      - .env.live
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data
+    restart: unless-stopped
+    profiles: ["live"]

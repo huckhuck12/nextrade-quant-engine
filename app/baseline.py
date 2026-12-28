@@ -18,7 +18,7 @@ def candles(symbol, start, end, minutes=60):
     rows = []
     cursor = start
     while cursor < end:
-        query = urlencode(dict(symbol=symbol, interval="15m" if minutes == 15 else "1h", startTime=cursor,
+        query = urlencode(dict(symbol=symbol, interval={5: "5m", 15: "15m", 60: "1h"}[minutes], startTime=cursor,
                                endTime=end - 1, limit=1000))
         with urlopen(f"https://fapi.binance.com/fapi/v1/klines?{query}", timeout=30) as response:
             batch = json.load(response)

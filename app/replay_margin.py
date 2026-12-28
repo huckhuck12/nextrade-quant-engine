@@ -17,7 +17,7 @@ def mark_closes(symbol, start_ms, end_ms, minutes=60):
     cursor = start_ms
     closes = {}
     while cursor < end_ms:
-        query = urlencode(dict(symbol=symbol, interval="15m" if minutes == 15 else "1h", startTime=cursor,
+        query = urlencode(dict(symbol=symbol, interval={5: "5m", 15: "15m", 60: "1h"}[minutes], startTime=cursor,
                                endTime=end_ms - 1, limit=1000))
         with urlopen(f"https://fapi.binance.com/fapi/v1/markPriceKlines?{query}", timeout=30) as response:
             rows = json.load(response)

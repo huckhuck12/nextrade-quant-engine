@@ -91,10 +91,11 @@ def main(argv=None):
     if minute is not None and not start * 1000 <= minute.start < minute.end == end * 1000:
         raise ValueError("The minute window must end at replay end and begin within the replay")
     minutes = int(rules.trend_timeframe_minutes) if baseline["config"].get("timeframe_preset") else int(rules.timeframe_minutes)
-    if minutes not in (15, 60):
+    intervals = {5: "5-MINUTE", 15: "15-MINUTE", 60: "1-HOUR"}
+    if minutes not in intervals:
         raise ValueError("Unsupported replay interval")
     sample_minutes = int(portfolio_risk.get("sample_minutes", minutes))
-    if sample_minutes not in (minutes, 15) or sample_minutes > minutes or (minute is not None and sample_minutes != minutes):
+    if sample_minutes not in intervals or sample_minutes > minutes or (minute is not None and sample_minutes != minutes):
         raise ValueError("Unsupported risk sampling configuration")
     specs = exchange_info()
     engine = BacktestEngine(BacktestEngineConfig(logging=LoggingConfig(log_level="ERROR")))
@@ -117,7 +118,7 @@ def main(argv=None):
             instrument = make_instrument(specs[symbol], rules, fees[symbol])
             funding_events.extend(funding_history(symbol, start * 1000, end * 1000))
             engine.add_instrument(instrument)
-            interval = "15-MINUTE" if minutes == 15 else "1-HOUR"
+            interval = intervals[minutes]
             bar_type = BarType.from_str(f"{instrument.id}-{interval}-LAST-EXTERNAL")
             rows = candles(symbol, warmup * 1000, end * 1000, minutes)
             bars = []
@@ -131,7 +132,7 @@ def main(argv=None):
             if minute is not None:
                 strategy.minute_bar_type, minute_bars = minute.bar_data(symbol, instrument)
             if sample_minutes < minutes:
-                strategy.minute_bar_type = BarType.from_str(f"{instrument.id}-15-MINUTE-LAST-EXTERNAL")
+                strategy.minute_bar_type = BarType.from_str(f"{instrument.id}-{intervals[sample_minutes]}-LAST-EXTERNAL")
                 for row in candles(symbol, start * 1000, end * 1000, sample_minutes):
                     if (row[6] + 1) % (minutes * 60000) == 0:
                         continue

@@ -27,10 +27,10 @@ class Sizing:
                                  for step in config.get("equity_withdrawal_steps", [])]
         thresholds = [equity for equity, _ in self.withdrawal_steps]
         if thresholds != sorted(set(thresholds)) or any(
-            not isfinite(equity) or not isfinite(amount) or not 0 < amount <= equity - float(rules.initial_cash)
+            not isfinite(equity) or not isfinite(amount) or not 0 < amount < equity
             for equity, amount in self.withdrawal_steps
         ):
-            raise ValueError("Equity withdrawal steps must increase and preserve initial trading capital")
+            raise ValueError("Equity withdrawal thresholds must increase and each withdrawal must be below its threshold")
         if self.withdraw and self.withdrawal_steps:
             raise ValueError("Choose monthly or equity milestone withdrawals")
         self.next_step = 0

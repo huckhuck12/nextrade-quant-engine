@@ -1,6 +1,7 @@
 """Export public market observations and replay them offline."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import gzip
@@ -48,6 +49,59 @@ def export(start, end, path):
         json.dump(data, handle, separators=(',', ':'))
 
 
+def five_minute_rows(symbol, start_ms, end_ms, endpoint):
+    interval = 5 * 60000
+    rows = []
+    cursor = start_ms
+    while cursor < end_ms:
+        page = get(endpoint, symbol=symbol, interval='5m', startTime=cursor, endTime=end_ms-1, limit=1000)
+        if not page:
+            raise ValueError(f'{symbol}: missing 5m data from {endpoint}')
+        for row in page:
+            if row[0] != cursor or row[6] + 1 != cursor + interval or cursor >= end_ms:
+                raise ValueError(f'{symbol}: unaligned 5m data from {endpoint}')
+            rows.append(row)
+            cursor += interval
+    return rows
+
+
+def extend_five_minute(source, output):
+    with gzip.open(source, 'rt', encoding='utf-8') as handle:
+        data = json.load(handle)
+    start, end = data['start'], data['end']
+    warmup = start - 14 * DAY
+    parts = output.parent / (output.name + '.parts')
+    parts.mkdir(parents=True, exist_ok=True)
+
+    def fetch(symbol):
+        path = parts / f'{symbol}.json.gz'
+        if path.is_file():
+            with gzip.open(path, 'rt', encoding='utf-8') as handle:
+                part = json.load(handle)
+            if part['start'] == start and part['end'] == end:
+                return symbol, part
+        bars = five_minute_rows(symbol, warmup, end, 'klines')
+        marks = five_minute_rows(symbol, start, end, 'markPriceKlines')
+        part = dict(start=start, end=end, bars=bars,
+                    marks=[[(row[6]+1)*1000000, row[4], row[2], row[3]] for row in marks])
+        temp = path.with_suffix('.tmp')
+        with gzip.open(temp, 'wt', encoding='utf-8', compresslevel=5) as handle:
+            json.dump(part, handle, separators=(',', ':'))
+        temp.replace(path)
+        print('Exported 5m', symbol, len(bars), len(marks), flush=True)
+        return symbol, part
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for symbol, part in pool.map(fetch, weekly_rotation.POOL):
+            data['symbols'][symbol]['bars']['5'] = part['bars']
+            data['symbols'][symbol]['marks']['5'] = part['marks']
+    temp = output.with_suffix('.tmp')
+    with gzip.open(temp, 'wt', encoding='utf-8', compresslevel=5) as handle:
+        json.dump(data, handle, separators=(',', ':'))
+    temp.replace(output)
+    print('Finished 5m bundle', output, flush=True)
+
+
 def bind(path, start, end):
     with gzip.open(path, 'rt', encoding='utf-8') as handle:
         data = json.load(handle)
@@ -88,8 +142,14 @@ def bind(path, start, end):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--start', type=day, required=True)
-    parser.add_argument('--end', type=day, required=True)
+    parser.add_argument('--start', type=day)
+    parser.add_argument('--end', type=day)
+    parser.add_argument('--extend-five-minute', type=Path)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    export(args.start, args.end, args.output)
+    if args.extend_five_minute is not None:
+        extend_five_minute(args.extend_five_minute, args.output)
+    elif args.start is not None and args.end is not None:
+        export(args.start, args.end, args.output)
+    else:
+        parser.error('Specify start and end, or an existing bundle to extend')

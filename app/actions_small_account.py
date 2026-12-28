@@ -34,18 +34,19 @@ def day(text):
 def run_case(case_id, market_data, *, parameters=None, windows=None, output=None, take_profit=1.5,
              ranker=weekly_rotation.rank, rebalance_days=7, minimum_score=None, selection=None,
              compound_exposure=False, account_take_profit=None, withdrawal_steps=None, take_profit_min_withdrawn=0,
-             stress=False):
+             stress=False, add_multiplier=1.0):
     parameters = CASES[case_id] if parameters is None else parameters
     windows = WINDOWS if windows is None else windows
     leverage, margin, cap, slots, preset, stop = parameters
     config = json.loads(Path('/app/config/side200-compound.json').read_text())
-    minutes, filter_minutes = (60, 240) if preset == '1h_4h' else (15, 60)
+    minutes, filter_minutes = {'1h_4h': (60, 240), '15m_1h': (15, 60), '5m_30m': (5, 30)}[preset]
     config.update(initial_cash=10, leverage=leverage, long_first_margin=margin, short_first_margin=margin,
                   max_notional_per_side=cap, max_one_sided_notional=cap, timeframe_preset=preset,
-                  timeframe_minutes=minutes, funding_interval_bars=480 // minutes, take_profit_pct=take_profit)
+                  timeframe_minutes=minutes, funding_interval_bars=480 // minutes, take_profit_pct=take_profit,
+                  add_multiplier=add_multiplier)
     config['entry'].update(trend_timeframe_minutes=minutes, filter_timeframe_minutes=filter_minutes)
     config['risk'].update(gross_exposure_limit=cap*2, net_exposure_limit=cap, portfolio_stop_enabled=bool(stop),
-                          max_drawdown_pct=stop, sample_minutes=15, stop_on_maintenance=True)
+                          max_drawdown_pct=stop, sample_minutes=min(minutes, 15), stop_on_maintenance=True)
     config['sizing'].update(first_margin_pct=margin*10, side_cap_pct=cap*10, monthly_withdraw_pct=0)
     if compound_exposure:
         config['sizing'].update(gross_exposure_mode='equity_pct', gross_exposure_pct=cap*20,
@@ -114,10 +115,12 @@ def run_case(case_id, market_data, *, parameters=None, windows=None, output=None
                          below_minimum=sum(s['below_minimum'].get('entry', 0) for s in report['symbols'].values())))
         write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
                                 compound_exposure=compound_exposure, account_take_profit=account_take_profit,
-                                withdrawal_steps=withdrawal_steps, take_profit_min_withdrawn=take_profit_min_withdrawn, windows=rows))
+                                withdrawal_steps=withdrawal_steps, take_profit_min_withdrawn=take_profit_min_withdrawn,
+                                add_multiplier=add_multiplier, windows=rows))
     write_json(output, dict(case_id=case_id, parameters=parameters, take_profit=take_profit, selection=selection,
                             compound_exposure=compound_exposure, account_take_profit=account_take_profit,
-                            withdrawal_steps=withdrawal_steps, take_profit_min_withdrawn=take_profit_min_withdrawn, windows=rows))
+                            withdrawal_steps=withdrawal_steps, take_profit_min_withdrawn=take_profit_min_withdrawn,
+                            add_multiplier=add_multiplier, windows=rows))
     print('SMALL_CASE', case_id, len(rows), 'windows completed', flush=True)
 
 

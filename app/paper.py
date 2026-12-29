@@ -47,7 +47,7 @@ def paper_config(path):
     settings = config.get("paper", {})
     if settings.get("rotation_days", 7) not in (1, 3, 7) or not 1 <= settings.get("max_symbols", 5) <= len(POOL):
         raise ValueError("Invalid paper rotation settings")
-    if settings.get("score_profile", "baseline") not in ("baseline", "reversal", "risk") or config.get("timeframe_minutes", 60) not in (15, 60):
+    if settings.get("score_profile", "baseline") not in ("baseline", "reversal", "risk") or config.get("timeframe_minutes", 60) not in (5, 15, 60):
         raise ValueError("Invalid paper score or timeframe")
     return config
 

@@ -119,8 +119,10 @@ async def process(node, strategies, initial, events):
                     ins = strategy.instrument
                     price = ins.make_price(Decimal(value))
                     stamp = event["ms"] * 1000000 + i
+                    # Paper stores a price observation, not a traded size. Avoid
+                    # treating its placeholder volume as a one-unit liquidity cap.
                     incoming.append(r.Bar(strategy.protection_bar, price, price, price, price,
-                                          ins.make_qty(1), stamp, stamp))
+                                          ins.make_qty(float(ins.max_quantity)), stamp, stamp))
             for bar in incoming:
                 strategy = next(st for st in strategies.values() if st.instrument.id == bar.bar_type.instrument_id)
                 strategy.startup_entry = bool(event.get("startup"))
@@ -128,7 +130,7 @@ async def process(node, strategies, initial, events):
                 try:
                     await settle(node, strategy)
                 except TimeoutError as exc:
-                    orders = [(str(order.instrument_id), str(order.status), str(order.quantity))
+                    orders = [(str(order.instrument_id), order.status.name, str(order.quantity))
                               for order in node.cache.orders()]
                     raise RuntimeError(f"event {count} {bar.bar_type}: {orders[-5:]}") from exc
                 strategy.startup_entry = False

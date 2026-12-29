@@ -375,6 +375,38 @@ def restore(db, paper_class=Paper):
     return paper
 
 
+def warm_restore(paper_class):
+    """Replay in a private directory while the previous process owns the journal."""
+    global ROOT
+    from tempfile import TemporaryDirectory
+    from contextlib import closing
+
+    source = ROOT
+    initial = json.loads((source / "initial.json").read_text())
+    if initial["config"] != paper_config(CONFIG):
+        raise RuntimeError("Warm restore requires the saved configuration")
+    uri = (source / "events.sqlite").resolve().as_uri() + "?mode=ro"
+    with TemporaryDirectory() as tmp, closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+        ROOT = Path(tmp)
+        try:
+            bot = paper_class(initial)
+            count = 0
+            while True:
+                rows = db.execute("SELECT payload FROM events WHERE ms>? ORDER BY ms LIMIT 10000",
+                                  (bot.last,)).fetchall()
+                for row, in rows:
+                    bot.apply(json.loads(row))
+                count += len(rows)
+                if len(rows) < 10000:
+                    break
+                if count % 100000 == 0:
+                    print("warm replay", count, bot.last)
+            print("warm ready", count, bot.last, bot.status())
+            return bot
+        finally:
+            ROOT = source
+
+
 def stream(db, paper):
     streams = "/".join(f"{s.lower()}@{kind}" for s in POOL for kind in ("aggTrade", "markPrice@1s"))
     socket = websocket.create_connection("wss://fstream.binance.com/market/stream?streams=" + streams, timeout=10)
@@ -439,7 +471,7 @@ def stream(db, paper):
         socket.close()
 
 
-def main(argv=None, paper_class=Paper):
+def main(argv=None, paper_class=Paper, warm=False):
     import fcntl
     global ROOT, CONFIG
     parser = argparse.ArgumentParser()
@@ -448,13 +480,21 @@ def main(argv=None, paper_class=Paper):
     args = parser.parse_args(argv)
     ROOT, CONFIG = args.state_dir, args.config
     ROOT.mkdir(parents=True, exist_ok=True)
+    warmed = warm_restore(paper_class) if warm and (ROOT / "initial.json").exists() else None
     with (ROOT / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if warmed else fcntl.LOCK_EX | fcntl.LOCK_NB)
         db = sqlite3.connect(ROOT / "events.sqlite", timeout=30)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS events(ms INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS notifications(ms INTEGER PRIMARY KEY, text TEXT, sent INTEGER)")
-        paper = restore(db, paper_class)
+        if warmed:
+            paper = warmed
+            for row, in db.execute("SELECT payload FROM events WHERE ms>? ORDER BY ms", (paper.last,)):
+                paper.apply(json.loads(row))
+            print("restored", paper.status())
+            save("status.json", paper.status())
+        else:
+            paper = restore(db, paper_class)
         with db:
             enqueue(db, paper.initial["end"], [weekly_message(paper.initial["selection"])], paper.settings.get("name", "激进模拟"))
         while True:

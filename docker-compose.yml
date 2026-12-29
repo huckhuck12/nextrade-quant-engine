@@ -17,8 +17,8 @@ services:
     depends_on:
       paper-fees:
         condition: service_completed_successfully
-    image: nextrade-nautilus:latest
-    command: ["python", "-m", "app.paper"]
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--warm", "--state-dir", "/app/data/paper-aggressive"]
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
@@ -32,9 +32,8 @@ services:
       - ./data/paper-aggressive:/app/data/paper-aggressive
     restart: unless-stopped
   paper-small-a:
-    build: .
-    image: nextrade-nautilus-small:latest
-    command: ["python", "-m", "app.paper", "--config", "/app/config/paper-small-a.json", "--state-dir", "/app/data/paper-small-a"]
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--warm", "--config", "/app/config/paper-small-a.json", "--state-dir", "/app/data/paper-small-a"]
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
@@ -43,8 +42,8 @@ services:
     mem_limit: 650m
     profiles: ["small-paper"]
   paper-small-b:
-    image: nextrade-nautilus-small:latest
-    command: ["python", "-m", "app.paper", "--config", "/app/config/paper-small-b.json", "--state-dir", "/app/data/paper-small-b"]
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--warm", "--config", "/app/config/paper-small-b.json", "--state-dir", "/app/data/paper-small-b"]
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
@@ -53,8 +52,8 @@ services:
     mem_limit: 650m
     profiles: ["small-paper"]
   paper-small-c:
-    image: nextrade-nautilus-small:latest
-    command: ["python", "-m", "app.paper", "--config", "/app/config/paper-small-c.json", "--state-dir", "/app/data/paper-small-c"]
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--warm", "--config", "/app/config/paper-small-c.json", "--state-dir", "/app/data/paper-small-c"]
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
@@ -83,7 +82,7 @@ services:
     mem_limit: 650m
     profiles: ["small-paper"]
   dingtalk-small:
-    image: nextrade-nautilus-small:latest
+    image: nextrade-nautilus-sandbox:latest
     command: ["python", "-m", "app.dingtalk", "--state-dir", "/app/data/paper-small-a", "--state-dir", "/app/data/paper-small-b", "--state-dir", "/app/data/paper-small-c", "--state-dir", "/app/data/paper-small-d", "--state-dir", "/app/data/paper-small-e", "--interval", "10", "--batch-seconds", "60", "--heartbeat-minutes", "30"]
     volumes:
       - ./.env.dingtalk:/app/.env.dingtalk:ro

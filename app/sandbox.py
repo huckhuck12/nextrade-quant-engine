@@ -216,15 +216,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--stream", action="store_true")
+    parser.add_argument("--warm", action="store_true")
     parser.add_argument("--config", type=Path, default=paper.CONFIG)
     parser.add_argument("--limit", type=int, default=300)
     args = parser.parse_args(argv)
     if args.stream:
-        roots = {Path("/app/data/sandbox-aggressive")}
-        roots.update(Path(f"/app/data/paper-small-{name}") for name in ("d", "e"))
+        roots = {Path("/app/data/sandbox-aggressive"), paper.ROOT}
+        roots.update(Path(f"/app/data/paper-small-{name}") for name in "abcde")
         if args.state_dir.resolve() not in {root.resolve() for root in roots}:
             parser.error("Unsupported streaming sandbox account directory")
-        return paper.main(["--config", str(args.config), "--state-dir", str(args.state_dir)], StreamingSandbox)
+        return paper.main(["--config", str(args.config), "--state-dir", str(args.state_dir)],
+                          StreamingSandbox, warm=args.warm)
     if args.limit <= 0:
         parser.error("limit must be positive")
     initial = json.loads((args.state_dir / "initial.json").read_text())

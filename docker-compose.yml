@@ -26,7 +26,7 @@ services:
   dingtalk:
     build: .
     image: nextrade-nautilus-notify:latest
-    command: ["python", "-m", "app.dingtalk", "--heartbeat-minutes", "60"]
+    command: ["python", "-m", "app.dingtalk", "--batch-seconds", "60", "--heartbeat-minutes", "60"]
     volumes:
       - ./.env.dingtalk:/app/.env.dingtalk:ro
       - ./data/paper-aggressive:/app/data/paper-aggressive
@@ -84,7 +84,7 @@ services:
     profiles: ["small-paper"]
   dingtalk-small:
     image: nextrade-nautilus-small:latest
-    command: ["python", "-m", "app.dingtalk", "--state-dir", "/app/data/paper-small-a", "--state-dir", "/app/data/paper-small-b", "--state-dir", "/app/data/paper-small-c", "--state-dir", "/app/data/paper-small-d", "--state-dir", "/app/data/paper-small-e", "--interval", "10"]
+    command: ["python", "-m", "app.dingtalk", "--state-dir", "/app/data/paper-small-a", "--state-dir", "/app/data/paper-small-b", "--state-dir", "/app/data/paper-small-c", "--state-dir", "/app/data/paper-small-d", "--state-dir", "/app/data/paper-small-e", "--interval", "10", "--batch-seconds", "60", "--heartbeat-minutes", "30"]
     volumes:
       - ./.env.dingtalk:/app/.env.dingtalk:ro
       - ./data/paper-small-a:/app/data/paper-small-a

@@ -90,16 +90,22 @@ def mark_heartbeat(root, now):
     staged.replace(path)
 
 
+def urgent(text):
+    return any(word in text for word in ("止损", "强平", "爆仓", "STOP", "错误", "异常"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--state-dir", type=Path, action="append")
     parser.add_argument("--interval", type=float, default=5)
+    parser.add_argument("--batch-seconds", type=float, default=60)
     parser.add_argument("--heartbeat-minutes", type=float, default=0)
     args = parser.parse_args()
-    if args.interval <= 0 or args.heartbeat_minutes < 0:
+    if args.interval <= 0 or args.batch_seconds < 0 or args.heartbeat_minutes < 0:
         parser.error("Notification intervals must be positive; heartbeat 0 disables periodic reports")
     roots = args.state_dir or [Path("/app/data/paper-aggressive")]
     config = Path("/app/.env.dingtalk")
+    pending_since = {}
     while True:
         try:
             settings = dict(line.strip().split("=", 1) for line in config.read_text().splitlines() if "=" in line)
@@ -113,17 +119,25 @@ def main():
                     if not (root / "events.sqlite").is_file():
                         continue
                     db = connections.enter_context(closing(sqlite3.connect(root / "events.sqlite", timeout=30)))
-                    rows = db.execute("SELECT ms,text FROM notifications WHERE sent=0 ORDER BY ms LIMIT 5").fetchall()
-                    if not rows and not heartbeat_due(root, args.heartbeat_minutes, now):
+                    rows = db.execute("SELECT ms,text FROM notifications WHERE sent=0 ORDER BY ms LIMIT 50").fetchall()
+                    heartbeat = heartbeat_due(root, args.heartbeat_minutes, now)
+                    if rows:
+                        pending_since.setdefault(root, now)
+                    ready = bool(rows) and (args.batch_seconds == 0 or now - pending_since[root] >= args.batch_seconds)
+                    ready = ready or any(urgent(text) for _, text in rows)
+                    if not rows and not heartbeat:
+                        continue
+                    if rows and not ready and not heartbeat:
                         continue
                     text = "\n\n".join(text for _, text in rows)
                     summarized = False
-                    try:
-                        summary = account_summary(db, root)
-                        text = text + "\n\n" + summary if text else summary
-                        summarized = True
-                    except (OSError, ValueError, KeyError, ZeroDivisionError):
-                        print("Account snapshot unavailable", root.name)
+                    if heartbeat or any(urgent(event) for _, event in rows):
+                        try:
+                            summary = account_summary(db, root)
+                            text = text + "\n\n" + summary if text else summary
+                            summarized = True
+                        except (OSError, ValueError, KeyError, ZeroDivisionError):
+                            print("Account snapshot unavailable", root.name)
                     if text:
                         batches.append((db, rows, text, root, summarized))
                 if batches:
@@ -132,6 +146,7 @@ def main():
                         if rows:
                             with db:
                                 db.executemany("UPDATE notifications SET sent=1 WHERE ms=?", [(ms,) for ms, _ in rows])
+                            pending_since.pop(root, None)
                         if summarized and args.heartbeat_minutes > 0:
                             mark_heartbeat(root, time.time())
                     print("Delivered", sum(len(rows) for _, rows, _, _, _ in batches), "events;", sum(summarized for _, _, _, _, summarized in batches), "account summaries")

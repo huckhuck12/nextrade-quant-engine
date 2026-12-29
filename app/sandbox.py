@@ -58,8 +58,7 @@ def build(initial, directory):
         instrument = r.make_instrument(initial["specs"][symbol], rules, initial["fees"][symbol])
         node.cache.add_instrument(instrument)
         minutes = config.get("timeframe_minutes", 60)
-        interval = "15-MINUTE" if minutes == 15 else "1-HOUR"
-        bar_type = r.BarType.from_str(f"{instrument.id}-{interval}-LAST-EXTERNAL")
+        bar_type = r.trading_bar_type(instrument, minutes)
         strategy = RecordedStrategy(instrument, bar_type, rules, initial["end"] * 1000000,
                                     f"{i:03}", audit, exposure)
         strategy.protection_bar = r.BarType.from_str(f"{instrument.id}-1-SECOND-LAST-EXTERNAL")

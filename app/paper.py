@@ -46,7 +46,7 @@ def paper_config(path):
     settings = config.get("paper", {})
     if settings.get("rotation_days", 7) not in (1, 3, 7) or not 1 <= settings.get("max_symbols", 5) <= len(POOL):
         raise ValueError("Invalid paper rotation settings")
-    if settings.get("score_profile", "baseline") not in ("baseline", "reversal", "risk", "report_fit") or config.get("timeframe_minutes", 60) not in (5, 15, 60):
+    if settings.get("score_profile", "baseline") not in ("baseline", "reversal", "risk", "report_fit") or config.get("timeframe_minutes", 60) not in r.BAR_INTERVALS:
         raise ValueError("Invalid paper score or timeframe")
     return config
 
@@ -177,8 +177,7 @@ class Paper:
             instrument = r.make_instrument(initial["specs"][symbol], rules, initial["fees"][symbol])
             self.add_instrument(instrument)
             self.account.by_id[instrument.id] = symbol
-            bar_interval = "15-MINUTE" if self.minutes == 15 else "1-HOUR"
-            trading_bar = r.BarType.from_str(f"{instrument.id}-{bar_interval}-LAST-EXTERNAL")
+            trading_bar = r.trading_bar_type(instrument, self.minutes)
             strategy = self.strategy_class(instrument, trading_bar, rules, self.end * 1000000,
                                                  f"{i:03}", audit, exposure)
             strategy.protection_bar = r.BarType.from_str(f"{instrument.id}-1-SECOND-LAST-EXTERNAL")

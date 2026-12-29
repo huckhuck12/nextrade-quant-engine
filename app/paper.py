@@ -1,6 +1,5 @@
 """Forward-only virtual execution on Binance public USD-M market data."""
 import argparse
-import fcntl
 from functools import partial
 import json
 import sqlite3
@@ -139,6 +138,16 @@ class Account(r.ReplayAccount):
 
 
 class Paper:
+    strategy_class = r.NexTradeReplayStrategy
+
+    def create_engine(self, rules):
+        engine = r.BacktestEngine(r.BacktestEngineConfig(logging=r.LoggingConfig(log_level="ERROR")))
+        engine.add_venue(venue=r.Venue("BINANCE"), oms_type=r.OmsType.HEDGING,
+                         account_type=r.AccountType.MARGIN, base_currency=r.USDT,
+                         starting_balances=[r.Money(rules.initial_cash, r.USDT)],
+                         default_leverage=Decimal(str(rules.leverage)), modules=[self.account])
+        return engine
+
     def __init__(self, initial):
         self.initial = initial
         self.end = initial["end"]
@@ -161,24 +170,20 @@ class Paper:
         self.account.mark_prices = {s: Decimal(initial["bars"][s][-1][4]) for s in POOL}
         self.account.headroom = float(rules.initial_cash)
         self.account.by_id = {}
-        self.engine = r.BacktestEngine(r.BacktestEngineConfig(logging=r.LoggingConfig(log_level="ERROR")))
-        self.engine.add_venue(venue=r.Venue("BINANCE"), oms_type=r.OmsType.HEDGING,
-                              account_type=r.AccountType.MARGIN, base_currency=r.USDT,
-                              starting_balances=[r.Money(rules.initial_cash, r.USDT)],
-                              default_leverage=Decimal(str(rules.leverage)), modules=[self.account])
+        self.engine = self.create_engine(rules)
         self.strategies = {}
         self.schedule = self.universe()
         for i, symbol in enumerate(POOL, 1):
             instrument = r.make_instrument(initial["specs"][symbol], rules, initial["fees"][symbol])
-            self.engine.add_instrument(instrument)
+            self.add_instrument(instrument)
             self.account.by_id[instrument.id] = symbol
             bar_interval = "15-MINUTE" if self.minutes == 15 else "1-HOUR"
             trading_bar = r.BarType.from_str(f"{instrument.id}-{bar_interval}-LAST-EXTERNAL")
-            strategy = r.NexTradeReplayStrategy(instrument, trading_bar, rules, self.end * 1000000,
+            strategy = self.strategy_class(instrument, trading_bar, rules, self.end * 1000000,
                                                  f"{i:03}", audit, exposure)
             strategy.protection_bar = r.BarType.from_str(f"{instrument.id}-1-SECOND-LAST-EXTERNAL")
             strategy.weekly_universe = self.schedule
-            self.engine.add_strategy(strategy)
+            self.add_strategy(strategy)
             self.strategies[symbol] = strategy
         self.account.strategies = exposure.strategies = self.schedule.strategies = self.strategies
         if self.account.sizing is not None:
@@ -186,6 +191,12 @@ class Paper:
         self.run(self.hourly(initial["bars"]))
         self.last = self.end
         self.entry_hour = None
+
+    def add_instrument(self, instrument):
+        self.engine.add_instrument(instrument)
+
+    def add_strategy(self, strategy):
+        self.engine.add_strategy(strategy)
 
     def universe(self, previous=None):
         selections = [previous, self.selection] if previous is not None else [self.selection]
@@ -336,7 +347,7 @@ def catch_up(db, paper, now, marks, gap):
         print("bar", paper.status())
 
 
-def restore(db):
+def restore(db, paper_class=Paper):
     path = ROOT / "initial.json"
     if not path.exists():
         save(path.name, initialize())
@@ -357,7 +368,7 @@ def restore(db):
             raise RuntimeError("Fee mismatch in existing event history")
         initial.update(fees=fees, checked=checked, proxies=proxies)
         save(path.name, initial)
-    paper = Paper(initial)
+    paper = paper_class(initial)
     for row, in db.execute("SELECT payload FROM events ORDER BY ms"):
         paper.apply(json.loads(row))
     print("restored", paper.status())
@@ -429,7 +440,8 @@ def stream(db, paper):
         socket.close()
 
 
-def main(argv=None):
+def main(argv=None, paper_class=Paper):
+    import fcntl
     global ROOT, CONFIG
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=CONFIG)
@@ -443,7 +455,7 @@ def main(argv=None):
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS events(ms INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS notifications(ms INTEGER PRIMARY KEY, text TEXT, sent INTEGER)")
-        paper = restore(db)
+        paper = restore(db, paper_class)
         with db:
             enqueue(db, paper.initial["end"], [weekly_message(paper.initial["selection"])], paper.settings.get("name", "激进模拟"))
         while True:

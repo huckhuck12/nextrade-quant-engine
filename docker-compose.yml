@@ -95,10 +95,15 @@ services:
     restart: unless-stopped
     profiles: ["small-paper"]
   sandbox:
-    image: nextrade-nautilus:latest
-    command: ["python", "-m", "app.main", "--mode", "sandbox", "--state-dir", "/app/data/paper-aggressive"]
+    build: .
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--state-dir", "/app/data/sandbox-aggressive"]
     volumes:
-      - ./data/paper-aggressive:/app/data/paper-aggressive:ro
+      - ./data:/app/data:ro
+      - ./data/sandbox-aggressive:/app/data/sandbox-aggressive
+    restart: unless-stopped
+    cpus: 0.45
+    mem_limit: 650m
     profiles: ["sandbox"]
   live:
     image: nextrade-nautilus:latest

@@ -341,8 +341,16 @@ def restore(db):
     if not path.exists():
         save(path.name, initialize())
     initial = json.loads(path.read_text())
-    if initial["config"].get("paper") and initial["config"] != paper_config(CONFIG):
-        raise RuntimeError("Persisted paper profile differs from its configuration")
+    current_config = paper_config(CONFIG)
+    if initial["config"].get("paper") and initial["config"] != current_config:
+        persisted = json.loads(json.dumps(initial["config"]))
+        candidate = json.loads(json.dumps(current_config))
+        persisted.get("paper", {}).pop("score_profile", None)
+        candidate.get("paper", {}).pop("score_profile", None)
+        if persisted != candidate:
+            raise RuntimeError("Persisted paper profile differs from its configuration")
+        initial["config"] = current_config
+        save(path.name, initial)
     if initial["proxies"]:
         fees, checked, proxies = r.account_fees(POOL)
         if fees != initial["fees"] and db.execute("SELECT 1 FROM events LIMIT 1").fetchone():

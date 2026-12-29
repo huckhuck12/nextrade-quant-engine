@@ -125,7 +125,12 @@ async def process(node, strategies, initial, events):
                 strategy = next(st for st in strategies.values() if st.instrument.id == bar.bar_type.instrument_id)
                 strategy.startup_entry = bool(event.get("startup"))
                 node.kernel.data_engine.process(bar)
-                await settle(node, strategy)
+                try:
+                    await settle(node, strategy)
+                except TimeoutError as exc:
+                    orders = [(str(order.instrument_id), str(order.status), str(order.quantity))
+                              for order in node.cache.orders()]
+                    raise RuntimeError(f"event {count} {bar.bar_type}: {orders[-5:]}") from exc
                 strategy.startup_entry = False
         for strategy in strategies.values():
             strategy.verify_positions()
@@ -140,7 +145,7 @@ async def settle(node, strategy):
     engines = (node.kernel.risk_engine, node.kernel.exec_engine)
     async with asyncio.timeout(5):
         while True:
-            await asyncio.sleep(0)
+            await asyncio.sleep(0.001)
             if node.kernel.data_engine.data_qsize() or (strategy and strategy.pending):
                 continue
             if all(not (e.cmd_qsize() or e.evt_qsize()) for e in engines):

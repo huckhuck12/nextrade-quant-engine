@@ -8,7 +8,8 @@ from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.identifiers import PositionId
 from nautilus_trader.trading.strategy import Strategy
 
-sys.path.insert(0, "/app/research")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "research"))
 from core import (Leg, Position, TrendSignalState, add_notional, add_trigger, burn_amount,
                   entry_signal, first_order_notional, take_profit_trigger)
 

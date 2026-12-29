@@ -2,20 +2,21 @@ import argparse
 import json
 from pathlib import Path
 
-import nautilus_trader
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mode', choices=['backtest', 'paper', 'live'], required=True)
-    args = parser.parse_args()
-    settings = json.loads(Path('/app/config/settings.json').read_text())
-    if args.mode == 'live' and not settings.get('live_enabled', False):
-        raise SystemExit('live mode is disabled in config/settings.json')
-    print(f'nautilus_trader={nautilus_trader.__version__}')
-    print(f'mode={args.mode} oms_type={settings["oms_type"]} account_type={settings["account_type"]}')
-    print(f'symbols={settings["symbols"]}')
-    print('NexTrade runtime scaffold is ready for strategy wiring.')
+    parser.add_argument("--mode", choices=["backtest", "paper", "sandbox", "live"])
+    args, remaining = parser.parse_known_args()
+    mode = args.mode or json.loads(Path("/app/config/settings.json").read_text())["mode"]
+    if mode == "backtest":
+        from app.replay import main as replay
+        return replay(remaining)
+    if mode == "paper":
+        from app.paper import main as paper
+        return paper(remaining)
+    if mode == "sandbox":
+        from app.sandbox import main as sandbox
+        return sandbox(remaining)
+    raise SystemExit("Live execution is disabled. No Binance order client is connected.")
 
 
 if __name__ == '__main__':

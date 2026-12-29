@@ -94,6 +94,12 @@ services:
       - ./data/paper-small-e:/app/data/paper-small-e
     restart: unless-stopped
     profiles: ["small-paper"]
+  sandbox:
+    image: nextrade-nautilus:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--state-dir", "/app/data/paper-aggressive"]
+    volumes:
+      - ./data/paper-aggressive:/app/data/paper-aggressive:ro
+    profiles: ["sandbox"]
   live:
     image: nextrade-nautilus:latest
     command: ["python", "-m", "app.main", "--mode", "live"]

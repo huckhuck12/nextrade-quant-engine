@@ -429,12 +429,12 @@ def stream(db, paper):
         socket.close()
 
 
-def main():
+def main(argv=None):
     global ROOT, CONFIG
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=CONFIG)
     parser.add_argument("--state-dir", type=Path, default=ROOT)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     ROOT, CONFIG = args.state_dir, args.config
     ROOT.mkdir(parents=True, exist_ok=True)
     with (ROOT / "lock").open("a") as lock:

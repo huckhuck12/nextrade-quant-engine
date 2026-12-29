@@ -82,7 +82,33 @@ def points(m):
                 lower_funding=5*max(0,1-m["average_abs_funding_daily_pct"]/0.15))
 
 
+def report_fit_score(m, candles=None):
+    """Approximate the external report's volatility suitability score.
+
+    The report appears to reward reversals inside a usable volatility band and
+    penalize extreme range, daily movement, trend persistence, and six-day
+    moves.  The thresholds are explicit so the profile can be backtested and
+    tuned without changing the baseline scorer.
+    """
+    def fit(value, floor, span):
+        return max(0.0, min(1.0, 1.0 - max(0.0, value - floor) / span))
+
+    range_fit = fit(m["range_60d_pct"], 80.0, 160.0)
+    daily_fit = fit(m["average_daily_range_pct"], 8.0, 12.0)
+    return sum((
+        25.0 * min(m["reversal_rate_pct"] / 65.0, 1.0),
+        20.0 * (0.6 * range_fit + 0.4 * daily_fit),
+        15.0 * (1.0 - m["net_trend_efficiency_pct"] / 100.0),
+        15.0 * fit(m["max_abs_6d_return_pct"], 20.0, 50.0),
+        10.0 * max(0.0, 1.0 - m["longest_same_direction_days"] / 10.0),
+        10.0 * min(max(math.log10(max(1.0, m["median_daily_turnover"])) - 6.0, 0.0) / 3.0, 1.0),
+        5.0 * max(0.0, 1.0 - m["average_abs_funding_daily_pct"] / 0.15),
+    ))
+
+
 def alternative_score(m, candles, profile):
+    if profile == "report_fit":
+        return report_fit_score(m, candles)
     wicks = sorted(100 * max(float(row[2]) - max(float(row[1]), float(row[4])),
                              min(float(row[1]), float(row[4])) - float(row[3])) / float(row[1])
                    for row in candles)

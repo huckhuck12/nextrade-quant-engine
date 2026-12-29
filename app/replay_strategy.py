@@ -24,7 +24,8 @@ class Pending:
     fees: float = 0.0
 
 
-class NexTradeReplayStrategy(Strategy):
+class NexTradeStrategy(Strategy):
+    """Shared NexTrade strategy used by replay and execution adapters."""
     def __init__(self, instrument, bar_type, rules, start_ns, tag, margin_audit, exposure):
         super().__init__(StrategyConfig(oms_type="HEDGING", order_id_tag=tag))
         self.instrument = instrument
@@ -263,3 +264,6 @@ class NexTradeReplayStrategy(Strategy):
             actual = self.cache.position(self.position_ids[side]) if side in self.position_ids else None
             size = float(actual.quantity) if actual is not None else 0.0
             assert abs(size - position.amount) < 1e-8, (side, size, position.amount)
+
+
+NexTradeReplayStrategy = NexTradeStrategy

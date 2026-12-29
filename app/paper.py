@@ -51,7 +51,7 @@ def paper_config(path):
     return config
 
 
-def choose(ms, specs, config):
+def choose(ms, specs, config, equity=None, order_prices=None):
     cutoff = rotation_cutoff(ms, config)
     settings = config.get("paper", {})
     slots = settings.get("max_symbols", 5)
@@ -65,7 +65,11 @@ def choose(ms, specs, config):
             tiers.update(json.loads(scoped.read_text())["brackets"])
         pool = [symbol for symbol in POOL if tiers[symbol][0]["initialLeverage"] >= config["leverage"]]
     ranking_config = dict(config, long_first_margin=min(config["long_first_margin"], config["max_notional_per_side"]/config["leverage"]))
-    rows = rank(cutoff, specs, inputs(pool, cutoff, cutoff), ranking_config, score=scorer)
+    first_add_equity = None
+    if settings and settings.get("require_first_add", True):
+        first_add_equity = config["initial_cash"] if equity is None else equity
+    rows = rank(cutoff, specs, inputs(pool, cutoff, cutoff), ranking_config, score=scorer,
+                first_add_equity=first_add_equity, order_prices=order_prices)
     symbols = [row["symbol"] for row in rows[:slots]]
     if not settings and len(symbols) != slots:
         raise ValueError("Insufficient eligible contracts")
@@ -341,7 +345,9 @@ def catch_up(db, paper, now, marks, gap):
             event_marks = {s: str(mark_closes(s, paper.end, end, paper.minutes)[end*1000000][0]) for s in POOL}
         event = dict(ms=end, marks=event_marks, hours=hours, funding=sorted(funding), gap=gap)
         if rotation_cutoff(end, paper.initial["config"]).isoformat() != paper.selection["start"]:
-            event["selection"] = choose(end, paper.initial["specs"], paper.initial["config"])
+            prices = {symbol: bars[-1][4] for symbol, bars in hours.items()}
+            event["selection"] = choose(end, paper.initial["specs"], paper.initial["config"],
+                                        equity=paper.account.equity, order_prices=prices)
         record(db, paper, event)
         print("bar", paper.status())
 

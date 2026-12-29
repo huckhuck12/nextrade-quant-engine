@@ -1,6 +1,7 @@
 """Point-in-time weekly ranking and continuous portfolio comparison."""
 import argparse
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import json
 from pathlib import Path
 
@@ -26,8 +27,38 @@ def inputs(symbols, window_start, window_end):
     return result
 
 
-def rank(cutoff, market, data, config, score=None):
-    from decimal import Decimal
+def fits_first_add(spec, price, config, equity):
+    """Check one new direction on an empty account at the ranking price."""
+    from app.sizing import Sizing
+
+    sizing = config.get("sizing", {})
+    risk = config["risk"]
+    if equity <= 0 or config["max_adds"] < 1 or config["max_online_legs"] < 2:
+        return False
+
+    def limit(key, fixed):
+        ratio = Sizing.ratio(sizing, key)
+        return Decimal(str(equity * ratio if ratio is not None else fixed))
+
+    cap = limit("side_cap", config["max_notional_per_side"])
+    gross = limit("gross_exposure", risk["gross_exposure_limit"])
+    net = limit("net_exposure", risk["net_exposure_limit"])
+    mode = config["add_multiplier_mode"]
+    multiplier = config["add_multiplier"] if mode == "fixed" else config[mode + "_sequence"][0]
+    for side in ("long", "short"):
+        margin = limit("first_margin", config[side + "_first_margin"])
+        target = min(cap, margin * Decimal(str(config["leverage"])) * Decimal(str(config["safety_multiplier"])))
+        first = market_order(spec, price, target)
+        if not first["eligible"]:
+            return False
+        cost = Decimal(first["quantity"]) * price
+        add = market_order(spec, price, min(cap - cost, cost * Decimal(str(multiplier))))
+        if not add["eligible"] or cost + Decimal(add["quantity"]) * price > min(gross, net):
+            return False
+    return True
+
+
+def rank(cutoff, market, data, config, score=None, *, first_add_equity=None, order_prices=None):
     now=int(cutoff.timestamp()*1000)
     target=Decimal(str(config["long_first_margin"]*config["leverage"]*config["safety_multiplier"]))
     result=[]
@@ -39,8 +70,13 @@ def rank(cutoff, market, data, config, score=None):
         fee_rates=[r for r in rates if now-60*DAY<=int(r["fundingTime"])<now]
         if not fee_rates:
             continue
-        order_check=market_order(market[symbol],Decimal(rows[-1][4]),target)
-        if not order_check["eligible"]:
+        price = Decimal(rows[-1][4])
+        if first_add_equity is not None:
+            if order_prices is not None:
+                price = Decimal(str(order_prices[symbol]))
+            if not fits_first_add(market[symbol], price, config, first_add_equity):
+                continue
+        elif not market_order(market[symbol], price, target)["eligible"]:
             continue
         m["average_abs_funding_daily_pct"]=100*sum(abs(float(r["fundingRate"])) for r in fee_rates)/60
         value = sum(points(m).values()) if score is None else score(m, rows[-60:])

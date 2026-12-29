@@ -157,7 +157,7 @@ async def settle(node, strategy):
     engines = (node.kernel.risk_engine, node.kernel.exec_engine)
     async with asyncio.timeout(5):
         while True:
-            await asyncio.sleep(0.001)
+            await asyncio.sleep(0.001 if strategy and strategy.pending else 0)
             if node.kernel.data_engine.data_qsize() or (strategy and strategy.pending):
                 continue
             if all(not (e.cmd_qsize() or e.evt_qsize()) for e in engines):
@@ -220,8 +220,10 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=300)
     args = parser.parse_args(argv)
     if args.stream:
-        if args.state_dir.resolve() != Path("/app/data/sandbox-aggressive"):
-            parser.error("Streaming sandbox requires its own sandbox-aggressive state directory")
+        roots = {Path("/app/data/sandbox-aggressive")}
+        roots.update(Path(f"/app/data/paper-small-{name}") for name in ("d", "e"))
+        if args.state_dir.resolve() not in {root.resolve() for root in roots}:
+            parser.error("Unsupported streaming sandbox account directory")
         return paper.main(["--config", str(args.config), "--state-dir", str(args.state_dir)], StreamingSandbox)
     if args.limit <= 0:
         parser.error("limit must be positive")

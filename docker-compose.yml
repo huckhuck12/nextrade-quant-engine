@@ -63,8 +63,8 @@ services:
     mem_limit: 650m
     profiles: ["small-paper"]
   paper-small-d:
-    image: nextrade-nautilus-small:latest
-    command: ["python", "-m", "app.paper", "--config", "/app/config/paper-small-d.json", "--state-dir", "/app/data/paper-small-d"]
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--config", "/app/config/paper-small-d.json", "--state-dir", "/app/data/paper-small-d"]
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
@@ -73,8 +73,8 @@ services:
     mem_limit: 650m
     profiles: ["small-paper"]
   paper-small-e:
-    image: nextrade-nautilus-small:latest
-    command: ["python", "-m", "app.paper", "--config", "/app/config/paper-small-e.json", "--state-dir", "/app/data/paper-small-e"]
+    image: nextrade-nautilus-sandbox:latest
+    command: ["python", "-m", "app.main", "--mode", "sandbox", "--stream", "--config", "/app/config/paper-small-e.json", "--state-dir", "/app/data/paper-small-e"]
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data

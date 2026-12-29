@@ -1,0 +1,15 @@
+{
+  "base": "side200-compound.json",
+  "initial_cash": 10,
+  "leverage": 50,
+  "long_first_margin": 1,
+  "short_first_margin": 1,
+  "max_notional_per_side": 80,
+  "max_one_sided_notional": 80,
+  "timeframe_preset": "5m_30m",
+  "timeframe_minutes": 5,
+  "funding_interval_bars": 96,
+  "risk": {"max_drawdown_pct": 70, "gross_exposure_limit": 160, "net_exposure_limit": 80, "account_take_profit_equity": 100, "account_take_profit_min_withdrawn": 10},
+  "sizing": {"first_margin_pct": 10, "side_cap_pct": 800, "gross_exposure_mode": "equity_pct", "gross_exposure_pct": 1600, "net_exposure_mode": "equity_pct", "net_exposure_pct": 800, "monthly_withdraw_pct": 0, "equity_withdrawal_steps": [{"equity": 15, "amount": 10}]},
+  "paper": {"name": "10U-D 5分钟高频模拟", "max_symbols": 3, "rotation_days": 7, "score_profile": "reversal"}
+}

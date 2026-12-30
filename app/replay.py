@@ -172,7 +172,7 @@ def main(argv=None):
             strategy.weekly_universe = schedule
             engine.add_strategy(strategy)
             strategies[symbol] = strategy
-        engine.add_data(replay_bars + startup_bars)
+        engine.add_data(startup_bars + replay_bars)
         ledger.strategies = strategies
         if baseline["config"].get("sizing"):
             from app.sizing import Sizing

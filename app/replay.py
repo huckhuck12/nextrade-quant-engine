@@ -186,7 +186,8 @@ def main(argv=None):
         ledger.sample_equity()
         if minute is not None:
             minute.before_timestamp(end * 10**9 + 1, ledger.exchange, margin_audit, strategies)
-        if margin_audit.hours != (end - start) // (sample_minutes * 60):
+        expected_samples = (end - start) // (sample_minutes * 60) + int(startup_event is not None)
+        if margin_audit.hours != expected_samples:
             raise RuntimeError("Incomplete cross-margin sampling")
         if ledger.events or sum(ledger.processed.values()) != len(funding_events):
             raise RuntimeError("Historical funding was not fully applied")

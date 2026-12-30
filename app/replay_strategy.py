@@ -119,7 +119,12 @@ class NexTradeStrategy(Strategy):
             if bar.ts_event <= self.start_ns:
                 return
             signal = self.entry_direction() if startup else None
-            selected = startup and self.weekly_universe.selected(self.instrument.raw_symbol.value, bar.ts_event)
+            startup_symbols = getattr(self, "startup_symbols", None)
+            selected = startup and (
+                self.instrument.raw_symbol.value in startup_symbols
+                if startup_symbols is not None
+                else self.weekly_universe.selected(self.instrument.raw_symbol.value, bar.ts_event)
+            )
         else:
             self.exposure.prices[self.instrument.id] = price
             previous = self.closes[-1] if self.closes else price

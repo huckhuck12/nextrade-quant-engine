@@ -147,6 +147,7 @@ def main(argv=None):
             if startup_event is not None:
                 strategy.protection_bar = BarType.from_str(f"{instrument.id}-1-SECOND-LAST-EXTERNAL")
                 strategy.startup_entry = True
+                strategy.startup_symbols = set(startup_event.get("symbols", schedule.symbols if schedule else []))
                 price = startup_prices.get(symbol, rows[0][1] if rows else None)
                 if price is None:
                     raise ValueError(f"Missing startup price for {symbol}")

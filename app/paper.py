@@ -332,6 +332,13 @@ def record(db, paper, event):
     save("status.json", paper.status())
 
 
+def record_raw(db, sequence, item):
+    db.execute(
+        "INSERT INTO raw_events(sequence, ms, kind, symbol, payload) VALUES (?, ?, ?, ?, ?)",
+        (sequence, int(item["E"]), item["e"], item["s"], json.dumps(item, separators=(",", ":"))),
+    )
+
+
 def catch_up(db, paper, now, marks, gap):
     while paper.end + paper.interval <= now:
         end = paper.end + paper.interval
@@ -420,10 +427,15 @@ def stream(db, paper):
     latest = {}
     last_flush = last_log = time.monotonic()
     ready = False
+    raw_sequence = db.execute("SELECT COALESCE(MAX(sequence), 0) FROM raw_events").fetchone()[0]
+    raw_pending = 0
     try:
         while True:
             item = json.loads(socket.recv())["data"]
             symbol, stamp = item["s"], item["E"]
+            raw_sequence += 1
+            record_raw(db, raw_sequence, item)
+            raw_pending += 1
             if item["e"] == "markPriceUpdate":
                 marks[symbol] = item["p"]
                 seen[symbol] = stamp
@@ -460,6 +472,9 @@ def stream(db, paper):
             if now - last_flush < 0.25 and (paper.settings or not trades):
                 continue
             last_flush = now
+            if raw_pending:
+                db.commit()
+                raw_pending = 0
             if stamp <= paper.last:
                 continue
             if paper.held():
@@ -492,6 +507,8 @@ def main(argv=None, paper_class=Paper, warm=False):
         db = sqlite3.connect(ROOT / "events.sqlite", timeout=30)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS events(ms INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS raw_events(sequence INTEGER PRIMARY KEY, ms INTEGER NOT NULL, kind TEXT NOT NULL, symbol TEXT NOT NULL, payload TEXT NOT NULL)")
+        db.execute("CREATE INDEX IF NOT EXISTS raw_events_ms ON raw_events(ms)")
         db.execute("CREATE TABLE IF NOT EXISTS notifications(ms INTEGER PRIMARY KEY, text TEXT, sent INTEGER)")
         if warmed:
             paper = warmed

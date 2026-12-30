@@ -128,6 +128,7 @@ def main(argv=None):
                          default_leverage=Decimal(str(rules.leverage)), modules=[ledger])
         strategies = {}
         settlement = {}
+        replay_bars = []
         startup_bars = []
         startup_prices = {symbol: startup_event_price for symbol, startup_event_price in startup_event.get("trades", [])} if startup_event else {}
         for number, symbol in enumerate(baseline["symbols"], 1):
@@ -166,12 +167,11 @@ def main(argv=None):
                     prices = [instrument.make_price(float(value)) for value in row[1:5]]
                     stamp = (row[6] + 1) * 1_000_000
                     minute_bars.append(Bar(strategy.minute_bar_type, *prices, instrument.make_qty(float(row[5])), stamp, stamp))
-            engine.add_data(minute_bars + bars)
+            replay_bars.extend(minute_bars + bars)
             strategy.weekly_universe = schedule
             engine.add_strategy(strategy)
             strategies[symbol] = strategy
-        if startup_bars:
-            engine.add_data(startup_bars)
+        engine.add_data(replay_bars + startup_bars)
         ledger.strategies = strategies
         if baseline["config"].get("sizing"):
             from app.sizing import Sizing

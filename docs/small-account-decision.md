@@ -169,7 +169,7 @@
 
 `dingtalk-small` 将三账户的选币、出入场、加减仓、模拟提款、全仓止损和账户状态通知按批汇总，同一条消息中以账户名称区分，首次三账户通知已送达。原 500U 通知服务独立运行。
 
-Sandbox 还会把 Binance WebSocket 原始事件写入各账户 `events.sqlite` 的 `raw_events` 表。可以使用 `python -m app.raw_replay --state-dir data/paper-small-d --start <毫秒时间戳> --end <毫秒时间戳>`，按 250ms 事件批次通过同一套 Sandbox 策略重放。该回放用于逐笔比较实时模拟和事件路径，原始事件记录从服务部署后开始产生。
+事件回放使用模拟盘已写入 `events.sqlite` 的策略输入，包括启动事件、标记价、成交价、收盘 K 线、资金费和换榜。使用 `python -m app.raw_replay --state-dir /app/data/paper-small-d --start <毫秒时间戳> --end <毫秒时间戳>`。起点前的事件用于恢复账户，起止参数均包含边界。报告按事件对比历史成交通知与回放成交，给出第一个差异和期末权益。历史通知按显示精度比较，策略曾过滤掉的 WebSocket 消息没有包含在这份事件流里。
 
 服务器启动方式：`docker compose --profile small-paper build paper-small-a`，随后 `docker compose --profile small-paper up -d --no-deps paper-small-a paper-small-b paper-small-c dingtalk-small`。各账户 `status.json` 可查看当前选币、权益、持仓、已提资金、总财富和行情心跳。
 

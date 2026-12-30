@@ -301,6 +301,19 @@ def enqueue(db, ms, messages, name="激进模拟"):
     db.execute("INSERT OR IGNORE INTO notifications VALUES (?,?,0)", (ms, text))
 
 
+def fill_messages(strategies):
+    messages = []
+    for strategy in strategies.values():
+        for symbol, side, kind, price, size in strategy.paper_fills:
+            action = {"entry":"开仓", "add":"加仓", "burn":"燃烧减仓", "aggregate_tp":"聚合止盈", "position_stop":"单仓止损", "portfolio_stop":"全仓停止", "portfolio_payout":"提款平仓"}.get(kind, kind)
+            direction = "多" if side == "long" else "空"
+            remaining = strategy.sides[side].amount
+            if kind not in ("entry", "add"):
+                action += "平仓" if not remaining else "减仓" if kind != "burn" else ""
+            messages.append(f"{symbol} {direction} {action} 成交 {size:g} @ {price:g} 剩余 {remaining:g}")
+    return messages
+
+
 def record(db, paper, event):
     with db:
         db.execute("INSERT INTO events VALUES (?,?)", (event["ms"], json.dumps(event)))
@@ -319,24 +332,10 @@ def record(db, paper, event):
         if previous_stop is None and stop is not None:
             reason = {"drawdown":"回撤止损", "maintenance_breach":"维持保证金风险", "account_take_profit":"账户达标止盈", "funds_withdrawn":"资金已提出"}.get(stop.get("reason"), "全仓停止")
             messages.append(f"{reason}，触发权益 {stop['equity']:.2f}U")
-        for strategy in paper.strategies.values():
-            for symbol, side, kind, price, size in strategy.paper_fills:
-                action = {"entry":"开仓", "add":"加仓", "burn":"燃烧减仓", "aggregate_tp":"聚合止盈", "position_stop":"单仓止损", "portfolio_stop":"全仓停止", "portfolio_payout":"提款平仓"}.get(kind, kind)
-                direction = "多" if side == "long" else "空"
-                remaining = strategy.sides[side].amount
-                if kind not in ("entry", "add"):
-                    action += "平仓" if not remaining else "减仓" if kind != "burn" else ""
-                messages.append(f"{symbol} {direction} {action} 成交 {size:g} @ {price:g} 剩余 {remaining:g}")
+        messages.extend(fill_messages(paper.strategies))
         if messages:
             enqueue(db, event["ms"], messages, paper.settings.get("name", "激进模拟"))
     save("status.json", paper.status())
-
-
-def record_raw(db, sequence, item):
-    db.execute(
-        "INSERT INTO raw_events(sequence, ms, kind, symbol, payload) VALUES (?, ?, ?, ?, ?)",
-        (sequence, int(item["E"]), item["e"], item["s"], json.dumps(item, separators=(",", ":"))),
-    )
 
 
 def catch_up(db, paper, now, marks, gap):
@@ -427,15 +426,10 @@ def stream(db, paper):
     latest = {}
     last_flush = last_log = time.monotonic()
     ready = False
-    raw_sequence = db.execute("SELECT COALESCE(MAX(sequence), 0) FROM raw_events").fetchone()[0]
-    raw_pending = 0
     try:
         while True:
             item = json.loads(socket.recv())["data"]
             symbol, stamp = item["s"], item["E"]
-            raw_sequence += 1
-            record_raw(db, raw_sequence, item)
-            raw_pending += 1
             if item["e"] == "markPriceUpdate":
                 marks[symbol] = item["p"]
                 seen[symbol] = stamp
@@ -472,9 +466,6 @@ def stream(db, paper):
             if now - last_flush < 0.25 and (paper.settings or not trades):
                 continue
             last_flush = now
-            if raw_pending:
-                db.commit()
-                raw_pending = 0
             if stamp <= paper.last:
                 continue
             if paper.held():
@@ -507,8 +498,6 @@ def main(argv=None, paper_class=Paper, warm=False):
         db = sqlite3.connect(ROOT / "events.sqlite", timeout=30)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS events(ms INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
-        db.execute("CREATE TABLE IF NOT EXISTS raw_events(sequence INTEGER PRIMARY KEY, ms INTEGER NOT NULL, kind TEXT NOT NULL, symbol TEXT NOT NULL, payload TEXT NOT NULL)")
-        db.execute("CREATE INDEX IF NOT EXISTS raw_events_ms ON raw_events(ms)")
         db.execute("CREATE TABLE IF NOT EXISTS notifications(ms INTEGER PRIMARY KEY, text TEXT, sent INTEGER)")
         if warmed:
             paper = warmed

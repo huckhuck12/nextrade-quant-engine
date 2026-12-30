@@ -151,6 +151,8 @@ def main(argv=None):
                     raise ValueError(f"Missing startup price for {symbol}")
                 startup_price = instrument.make_price(float(price))
                 stamp = startup_ms * 1_000_000
+                audit_price = Decimal(str(startup_price))
+                margin_audit.marks[symbol][stamp] = (audit_price, audit_price, audit_price)
                 startup_bars.append(Bar(strategy.protection_bar, startup_price, startup_price,
                                         startup_price, startup_price, instrument.make_qty(1), stamp, stamp))
             minute_bars = []

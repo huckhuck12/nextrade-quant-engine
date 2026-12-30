@@ -68,6 +68,8 @@ def main(argv=None):
     parser.add_argument("--minute-window", type=Path)
     parser.add_argument("--minute-only-stop", action="store_true")
     parser.add_argument("--schedule", type=Path)
+    parser.add_argument("--startup-event", type=Path,
+                        help="Saved paper startup event for immediate entry alignment")
     parser.add_argument("--fee-reference")
     args = parser.parse_args(argv)
     baseline = json.loads(Path("/app/data/binance-portfolio-60d.json").read_text())
@@ -90,6 +92,13 @@ def main(argv=None):
         rules = load_config(path)
     start = int(datetime.fromisoformat(baseline["start"]).timestamp())
     end = int(datetime.fromisoformat(baseline["end_exclusive"]).timestamp())
+    startup_event = json.loads(args.startup_event.read_text()) if args.startup_event else None
+    if startup_event is not None:
+        startup_ms = int(startup_event["ms"])
+        if not start * 1000 < startup_ms < end * 1000:
+            raise ValueError("Startup event must fall inside the replay window")
+        if "trades" not in startup_event:
+            raise ValueError("Startup event must contain startup trade prices")
     warmup = start - baseline["warmup_days"] * 86400
     minute = MinuteRisk(args.minute_window, stop_limit) if args.minute_window else None
     if args.minute_only_stop and minute is None:
@@ -119,6 +128,8 @@ def main(argv=None):
                          default_leverage=Decimal(str(rules.leverage)), modules=[ledger])
         strategies = {}
         settlement = {}
+        startup_bars = []
+        startup_prices = {symbol: startup_event_price for symbol, startup_event_price in startup_event.get("trades", [])} if startup_event else {}
         for number, symbol in enumerate(baseline["symbols"], 1):
             instrument = make_instrument(specs[symbol], rules, fees[symbol])
             funding_events.extend(funding_history(symbol, start * 1000, end * 1000))
@@ -132,6 +143,16 @@ def main(argv=None):
                 bars.append(Bar(bar_type, *prices, instrument.make_qty(float(row[5])), stamp, stamp))
             settlement[symbol] = float(rows[-1][4])
             strategy = NexTradeReplayStrategy(instrument, bar_type, rules, start * 10**9, f"{number:03}", margin_audit, exposure)
+            if startup_event is not None:
+                strategy.protection_bar = BarType.from_str(f"{instrument.id}-1-SECOND-LAST-EXTERNAL")
+                strategy.startup_entry = True
+                price = startup_prices.get(symbol, rows[0][1] if rows else None)
+                if price is None:
+                    raise ValueError(f"Missing startup price for {symbol}")
+                startup_price = instrument.make_price(float(price))
+                stamp = startup_ms * 1_000_000
+                startup_bars.append(Bar(strategy.protection_bar, startup_price, startup_price,
+                                        startup_price, startup_price, instrument.make_qty(1), stamp, stamp))
             minute_bars = []
             if minute is not None:
                 strategy.minute_bar_type, minute_bars = minute.bar_data(symbol, instrument)
@@ -147,6 +168,8 @@ def main(argv=None):
             strategy.weekly_universe = schedule
             engine.add_strategy(strategy)
             strategies[symbol] = strategy
+        if startup_bars:
+            engine.add_data(startup_bars)
         ledger.strategies = strategies
         if baseline["config"].get("sizing"):
             from app.sizing import Sizing

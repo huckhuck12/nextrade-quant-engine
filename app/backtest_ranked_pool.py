@@ -45,7 +45,8 @@ def build_bundle(rankings, specs, start, end, output):
     return symbols
 
 
-def run_case(bundle, rankings, specs, slots, start, end, root):
+def run_case(bundle, rankings, specs, slots, start, end, root, variant=None):
+    variant = variant or {}
     config = json.loads((root / "config/paper-small-d.json").read_text())
     base = json.loads((root / "config/side200-compound.json").read_text())
     for key, value in config.items():
@@ -53,19 +54,21 @@ def run_case(bundle, rankings, specs, slots, start, end, root):
             base[key].update(value)
         else:
             base[key] = value
-    side_cap = 60
+    side_cap = variant.get("side_cap", 60)
     base.update(
         initial_cash=10,
-        leverage=50,
-        long_first_margin=0.75,
-        short_first_margin=0.75,
+        leverage=variant.get("leverage", 50),
+        long_first_margin=variant.get("first_margin", 0.75),
+        short_first_margin=variant.get("first_margin", 0.75),
         max_notional_per_side=side_cap,
         max_one_sided_notional=side_cap,
         timeframe_preset="5m_30m",
         timeframe_minutes=5,
         funding_interval_bars=96,
-        take_profit_pct=0.5,
+        take_profit_pct=variant.get("take_profit", 0.5),
     )
+    base["add_spacing_pct"] = variant.get("add_spacing_pct", 1.0)
+    base["max_adds"] = variant.get("max_adds", 12)
     base["entry"].update(trend_timeframe_minutes=5, filter_timeframe_minutes=30)
     base["risk"].update(
         max_drawdown_pct=70,
@@ -75,8 +78,8 @@ def run_case(bundle, rankings, specs, slots, start, end, root):
         stop_on_maintenance=True,
     )
     base["sizing"].update(
-        first_margin_pct=7.5,
-        side_cap_pct=600,
+        first_margin_pct=variant.get("first_margin", 0.75) * 10,
+        side_cap_pct=side_cap * 10,
         gross_exposure_mode="equity_pct",
         gross_exposure_pct=1200,
         net_exposure_mode="equity_pct",
@@ -114,6 +117,7 @@ def run_case(bundle, rankings, specs, slots, start, end, root):
     ])
     audit = report["cross_margin_audit"]
     result = {
+        "variant": variant,
         "slots": slots,
         "wealth": audit["total_wealth"],
         "equity": audit["final_equity"],

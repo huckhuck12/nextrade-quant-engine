@@ -62,11 +62,11 @@ def main():
     else:
         symbols = json.loads((ROOT / "config/settings.json").read_text())["symbols"]
     for symbol in symbols:
-        params = urlencode(dict(symbol=symbol, timestamp=int(time() * 1000), recvWindow=5000))
-        signature = hmac.new(secret.encode(), params.encode(), sha256).hexdigest()
-        request = Request(f"{host}/fapi/v1/commissionRate?{params}&signature={signature}",
-                          headers={"X-MBX-APIKEY": key}, method="GET")
         for attempt in range(4):
+            params = urlencode(dict(symbol=symbol, timestamp=int(time() * 1000), recvWindow=5000))
+            signature = hmac.new(secret.encode(), params.encode(), sha256).hexdigest()
+            request = Request(f"{host}/fapi/v1/commissionRate?{params}&signature={signature}",
+                              headers={"X-MBX-APIKEY": key}, method="GET")
             try:
                 with urlopen(request, timeout=12) as response:
                     result = json.load(response)

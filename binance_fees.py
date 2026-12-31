@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
-from time import time
+from time import sleep, time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -66,16 +66,23 @@ def main():
         signature = hmac.new(secret.encode(), params.encode(), sha256).hexdigest()
         request = Request(f"{host}/fapi/v1/commissionRate?{params}&signature={signature}",
                           headers={"X-MBX-APIKEY": key}, method="GET")
-        try:
-            with urlopen(request, timeout=12) as response:
-                result = json.load(response)
-        except HTTPError as error:
+        for attempt in range(4):
             try:
-                code = int(json.load(error)["code"])
-            except (ValueError, KeyError, TypeError):
-                code = "unknown"
-            print(f"{symbol}: HTTP {error.code}, Binance code {code}", file=sys.stderr)
-            return 1
+                with urlopen(request, timeout=12) as response:
+                    result = json.load(response)
+                break
+            except HTTPError as error:
+                if error.code == 429 and attempt < 3:
+                    delay = 60 * (attempt + 1)
+                    print(f"{symbol}: rate limited, retrying in {delay}s", file=sys.stderr, flush=True)
+                    sleep(delay)
+                    continue
+                try:
+                    code = int(json.load(error)["code"])
+                except (ValueError, KeyError, TypeError):
+                    code = "unknown"
+                print(f"{symbol}: HTTP {error.code}, Binance code {code}", file=sys.stderr)
+                return 1
         if result.get("symbol") != symbol:
             raise ValueError("Commission response symbol is missing or mismatched.")
         maker = Decimal(result["makerCommissionRate"])

@@ -11,7 +11,7 @@ from pathlib import Path
 import websocket
 from app import replay as r
 from app.replay_margin import maintenance, mark_closes
-from app.weekly_rotation import POOL, DATA, inputs, rank, get
+from app.weekly_rotation import DATA, DEFAULT_POOL, configured_pool, inputs, rank, get
 from app.select_binance import alternative_score
 
 HOUR = 3600000
@@ -44,7 +44,7 @@ def paper_config(path):
                 base[key] = value
         config = base
     settings = config.get("paper", {})
-    if settings.get("rotation_days", 7) not in (1, 3, 7) or not 1 <= settings.get("max_symbols", 5) <= len(POOL):
+    if settings.get("rotation_days", 7) not in (1, 3, 7) or settings.get("max_symbols", 5) < 1:
         raise ValueError("Invalid paper rotation settings")
     if settings.get("score_profile", "baseline") not in ("baseline", "reversal", "risk", "report_fit") or config.get("timeframe_minutes", 60) not in r.BAR_INTERVALS:
         raise ValueError("Invalid paper score or timeframe")
@@ -57,13 +57,13 @@ def choose(ms, specs, config, equity=None, order_prices=None):
     slots = settings.get("max_symbols", 5)
     profile = settings.get("score_profile", "baseline")
     scorer = None if profile == "baseline" else partial(alternative_score, profile=profile)
-    pool = POOL
+    pool = configured_pool(config, specs)
     if settings:
         tiers = json.loads((DATA / "binance-margin-tiers.json").read_text())["brackets"]
         scoped = DATA / "binance-usdt-candidate-tiers.json"
         if scoped.is_file():
             tiers.update(json.loads(scoped.read_text())["brackets"])
-        pool = [symbol for symbol in POOL if tiers[symbol][0]["initialLeverage"] >= config["leverage"]]
+        pool = [symbol for symbol in pool if symbol in tiers and tiers[symbol][0]["initialLeverage"] >= config["leverage"]]
     ranking_config = dict(config, long_first_margin=min(config["long_first_margin"], config["max_notional_per_side"]/config["leverage"]))
     first_add_equity = None
     if settings and settings.get("require_first_add", True):
@@ -86,14 +86,15 @@ def save(name, value):
 def initialize():
     config = paper_config(CONFIG)
     specs = r.exchange_info()
+    pool = configured_pool(config, specs)
     now = get("time")["serverTime"]
     minutes = config.get("timeframe_minutes", 60)
     interval = minutes * 60000
     end = now // interval * interval
     selection = choose(now, specs, config)
-    bars = {s: r.candles(s, end - 14 * 24 * HOUR, end, minutes) for s in POOL}
-    fees, checked, proxies = r.account_fees(POOL)
-    return dict(config=config, specs={s: specs[s] for s in POOL}, end=end, bars=bars,
+    bars = {s: r.candles(s, end - 14 * 24 * HOUR, end, minutes) for s in pool}
+    fees, checked, proxies = r.account_fees(pool)
+    return dict(config=config, pool=pool, specs={s: specs[s] for s in pool}, end=end, bars=bars,
                 selection=selection, fees=fees, checked=checked, proxies=proxies)
 
 
@@ -154,6 +155,7 @@ class Paper:
 
     def __init__(self, initial):
         self.initial = initial
+        self.pool = tuple(initial.get("pool", DEFAULT_POOL))
         self.end = initial["end"]
         self.selection = initial["selection"]
         self.settings = initial["config"].get("paper", {})
@@ -163,7 +165,7 @@ class Paper:
         rules = r.load_config(ROOT / "rules.json")
         risk = initial["config"]["risk"]
         exposure = r.PortfolioExposure(risk["gross_exposure_limit"], risk["net_exposure_limit"])
-        audit = r.CrossMarginAudit(rules.initial_cash, rules.leverage, self.end, self.end, POOL,
+        audit = r.CrossMarginAudit(rules.initial_cash, rules.leverage, self.end, self.end, self.pool,
                                    stop_drawdown_pct=float(risk["max_drawdown_pct"]) if risk.get("portfolio_stop_enabled", True) else None,
                                    take_profit_equity=risk.get("account_take_profit_equity"),
                                    take_profit_min_withdrawn=risk.get("account_take_profit_min_withdrawn", 0))
@@ -171,13 +173,13 @@ class Paper:
         if initial["config"].get("sizing"):
             from app.sizing import Sizing
             self.account.sizing = Sizing(rules, initial["config"]["sizing"], exposure)
-        self.account.mark_prices = {s: Decimal(initial["bars"][s][-1][4]) for s in POOL}
+        self.account.mark_prices = {s: Decimal(initial["bars"][s][-1][4]) for s in self.pool}
         self.account.headroom = float(rules.initial_cash)
         self.account.by_id = {}
         self.engine = self.create_engine(rules)
         self.strategies = {}
         self.schedule = self.universe()
-        for i, symbol in enumerate(POOL, 1):
+        for i, symbol in enumerate(self.pool, 1):
             instrument = r.make_instrument(initial["specs"][symbol], rules, initial["fees"][symbol])
             self.add_instrument(instrument)
             self.account.by_id[instrument.id] = symbol
@@ -341,14 +343,14 @@ def record(db, paper, event):
 def catch_up(db, paper, now, marks, gap):
     while paper.end + paper.interval <= now:
         end = paper.end + paper.interval
-        hours = {s: r.candles(s, paper.end, end, paper.minutes) for s in POOL}
+        hours = {s: r.candles(s, paper.end, end, paper.minutes) for s in paper.pool}
         funding = []
         for s in paper.held():
             for row in get("fundingRate", symbol=s, startTime=paper.end+1, endTime=end):
                 funding.append([int(row["fundingTime"])*1000000, s, row["fundingRate"], row["markPrice"]])
         event_marks = marks
         if gap and paper.settings:
-            event_marks = {s: str(mark_closes(s, paper.end, end, paper.minutes)[end*1000000][0]) for s in POOL}
+            event_marks = {s: str(mark_closes(s, paper.end, end, paper.minutes)[end*1000000][0]) for s in paper.pool}
         event = dict(ms=end, marks=event_marks, hours=hours, funding=sorted(funding), gap=gap)
         if rotation_cutoff(end, paper.initial["config"]).isoformat() != paper.selection["start"]:
             prices = {symbol: bars[-1][4] for symbol, bars in hours.items()}
@@ -374,7 +376,7 @@ def restore(db, paper_class=Paper):
         initial["config"] = current_config
         save(path.name, initial)
     if initial["proxies"]:
-        fees, checked, proxies = r.account_fees(POOL)
+        fees, checked, proxies = r.account_fees(initial.get("pool", DEFAULT_POOL))
         if fees != initial["fees"] and db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
             raise RuntimeError("Fee mismatch in existing event history")
         initial.update(fees=fees, checked=checked, proxies=proxies)
@@ -420,7 +422,7 @@ def warm_restore(paper_class):
 
 
 def stream(db, paper):
-    streams = "/".join(f"{s.lower()}@{kind}" for s in POOL for kind in ("aggTrade", "markPrice@1s"))
+    streams = "/".join(f"{s.lower()}@{kind}" for s in paper.pool for kind in ("aggTrade", "markPrice@1s"))
     socket = websocket.create_connection("wss://fstream.binance.com/market/stream?streams=" + streams, timeout=10)
     marks, seen, trades, prices = {}, {}, [], {}
     latest = {}
@@ -439,7 +441,7 @@ def stream(db, paper):
                     prices[symbol] = item["p"]
             if item["e"] == "aggTrade":
                 latest[symbol] = (stamp, item["p"])
-            if len(marks) != len(POOL):
+            if len(marks) != len(paper.pool):
                 if time.monotonic() - last_flush > 20:
                     raise ConnectionError("Incomplete mark stream")
                 continue
@@ -454,7 +456,7 @@ def stream(db, paper):
                     if stamp <= paper.last:
                         continue
                     event = dict(ms=stamp, marks=marks, startup=True,
-                                 trades=[[s, latest[s][1]] for s in POOL if s in selected])
+                                 trades=[[s, latest[s][1]] for s in paper.pool if s in selected])
                     record(db, paper, event)
                     print("startup entry", paper.end, sorted(paper.held()))
                 ready = True

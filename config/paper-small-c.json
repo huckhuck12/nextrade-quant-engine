@@ -26,5 +26,5 @@
     "monthly_withdraw_pct": 0,
     "equity_withdrawal_steps": [{"equity": 20, "amount": 10}]
   },
-  "paper": {"name": "10U-C 高风险模拟", "max_symbols": 3, "rotation_days": 3, "score_profile": "report_fit"}
+  "paper": {"name": "10U-C 高风险模拟", "max_symbols": 3, "rotation_days": 3, "score_profile": "report_fit", "candidate_pool": "all_usdt_perpetuals"}
 }

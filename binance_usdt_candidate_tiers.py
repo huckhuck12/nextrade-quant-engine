@@ -24,38 +24,38 @@ def main():
         raise ValueError("A production account snapshot is required")
     key, secret = (fields[name].strip() for name in ("BINANCE_API_KEY", "BINANCE_API_SECRET"))
     data = ROOT / "data"
-    # Fixed shortlist from the public scan; verify USDT classification before each signed request.
-    symbols = ("UNIUSDT", "NEARUSDT", "ADAUSDT", "INTCUSDT", "SNXXUSDT", "TQQQUSDT", "CBRSUSDT", "LITEUSDT")
     exchange_info = Request("https://fapi.binance.com/fapi/v1/exchangeInfo", method="GET")
     with urlopen(exchange_info, timeout=12) as response:
         specs = {row["symbol"]: row for row in json.load(response)["symbols"]}
-    allowed = {("COIN", "PERPETUAL"), ("EQUITY", "TRADIFI_PERPETUAL")}
-    for symbol in symbols:
-        spec = specs[symbol]
-        if (spec["quoteAsset"], spec["marginAsset"], spec["status"]) != ("USDT", "USDT", "TRADING") or (
-                spec["underlyingType"], spec["contractType"]) not in allowed:
-            raise ValueError("Candidate is outside the approved USDT shortlist")
-    tiers = {}
-    for symbol in symbols:
-        query = urlencode(dict(symbol=symbol, timestamp=int(time() * 1000), recvWindow=5000))
-        signature = hmac.new(secret.encode(), query.encode(), sha256).hexdigest()
-        request = Request(f"https://fapi.binance.com/fapi/v1/leverageBracket?{query}&signature={signature}",
-                          headers={"X-MBX-APIKEY": key})
+    symbols = tuple(sorted(
+        symbol for symbol, spec in specs.items()
+        if spec.get("quoteAsset") == "USDT"
+        and spec.get("marginAsset") == "USDT"
+        and spec.get("status") == "TRADING"
+        and ((spec.get("contractType") == "PERPETUAL" and spec.get("underlyingType") == "COIN")
+             or (spec.get("contractType") == "TRADIFI_PERPETUAL" and spec.get("underlyingType") == "EQUITY"))
+        and spec.get("baseAsset") not in {"USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI", "USDP"}
+    ))
+    if not symbols:
+        raise ValueError("No tradable USDT perpetual candidates found")
+    query = urlencode(dict(timestamp=int(time() * 1000), recvWindow=5000))
+    signature = hmac.new(secret.encode(), query.encode(), sha256).hexdigest()
+    request = Request(f"https://fapi.binance.com/fapi/v1/leverageBracket?{query}&signature={signature}",
+                      headers={"X-MBX-APIKEY": key})
+    try:
+        with urlopen(request, timeout=30) as response:
+            body = json.load(response)
+    except HTTPError as error:
         try:
-            with urlopen(request, timeout=12) as response:
-                body = json.load(response)
-        except HTTPError as error:
-            try:
-                code = int(json.load(error)["code"])
-            except (ValueError, KeyError, TypeError):
-                code = "unknown"
-            raise SystemExit(f"{symbol}: HTTP {error.code}, Binance code {code}") from None
-        if isinstance(body, list):
-            body, = body
-        if body["symbol"] != symbol or not body["brackets"]:
-            raise ValueError("Missing leverage tiers")
-        tiers[symbol] = body["brackets"]
-        print(f"{symbol}: {len(tiers[symbol])} tiers")
+            code = int(json.load(error)["code"])
+        except (ValueError, KeyError, TypeError):
+            code = "unknown"
+        raise SystemExit(f"All USDT candidates: HTTP {error.code}, Binance code {code}") from None
+    by_symbol = {row["symbol"]: row["brackets"] for row in body}
+    tiers = {symbol: by_symbol[symbol] for symbol in symbols if by_symbol.get(symbol)}
+    if not tiers:
+        raise ValueError("Binance returned no leverage tiers for USDT candidates")
+    print(f"Captured {len(tiers)} of {len(symbols)} USDT perpetual candidates")
     with NamedTemporaryFile(mode="w", dir=data, encoding="utf-8", delete=False) as handle:
         json.dump(dict(source="Binance USD-M leverageBracket", checked_at=datetime.now(timezone.utc).isoformat(),
                        brackets=tiers), handle, indent=2)

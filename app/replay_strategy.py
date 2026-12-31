@@ -74,6 +74,11 @@ class NexTradeStrategy(Strategy):
         return entry_signal(self.closes, rules, self.filter_closes)
 
     def submit(self, side, kind, amount, price, reductions=(), force_close=False):
+        # A final reduction can be a few floating-point units below the lot step.
+        # Use the venue quantity only when the plan covers the entire side.
+        if reductions and not force_close:
+            remaining = self.sides[side].amount - amount
+            force_close = abs(remaining) <= min(1e-10, float(self.instrument.size_increment) * 1e-6)
         if force_close:
             tracked = self.cache.position(self.position_ids[side])
             if tracked is None or tracked.is_closed or abs(float(tracked.quantity) - amount) > 1e-8:

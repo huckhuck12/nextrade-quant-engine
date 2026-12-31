@@ -38,7 +38,7 @@ def main():
     cache = data / "binance-account-fees.json"
     rates = {}
     if sys.argv[1:] == ["--paper"]:
-        from app.weekly_rotation import POOL
+        from app.weekly_rotation import POOL, all_usdt_perpetuals
         if testnet != "false":
             raise ValueError("Paper requires production fees")
         if cache.exists():
@@ -46,7 +46,15 @@ def main():
             if report["testnet"] or report["source"] != "Binance USD-M commissionRate":
                 raise ValueError("Invalid fee cache")
             rates = report["rates"]
-        symbols = [s for s in POOL if s not in rates or not all(
+        symbols = list(POOL)
+        config_files = list((ROOT / "config").glob("paper-small-*.json"))
+        if any(json.loads(path.read_text()).get("paper", {}).get("candidate_pool") == "all_usdt_perpetuals"
+               for path in config_files):
+            request = Request("https://fapi.binance.com/fapi/v1/exchangeInfo", method="GET")
+            with urlopen(request, timeout=12) as response:
+                specs = {row["symbol"]: row for row in json.load(response)["symbols"]}
+            symbols = list(all_usdt_perpetuals(specs))
+        symbols = [s for s in symbols if s not in rates or not all(
             Decimal(rates[s].get(k, "NaN")).is_finite() for k in ("maker", "taker"))]
         if not symbols:
             print("Paper fee cache complete")

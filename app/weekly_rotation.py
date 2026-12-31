@@ -11,9 +11,31 @@ from app.stress import write_json
 
 DATA=Path("/app/data")
 FIXED=("BTCUSDT","ETHUSDT","SOLUSDT","HYPEUSDT")
-POOL=(*FIXED,"UNIUSDT","NEARUSDT","ADAUSDT")
+DEFAULT_POOL=(*FIXED,"UNIUSDT","NEARUSDT","ADAUSDT")
+POOL=DEFAULT_POOL
+EXCLUDED_BASE_ASSETS=frozenset({"USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI", "USDP"})
 START=datetime(2026,8,31,tzinfo=timezone.utc)
 END=datetime(2026,12,24,tzinfo=timezone.utc)
+
+
+def all_usdt_perpetuals(market):
+    """Return every currently tradable USDT-margined perpetual contract."""
+    return tuple(sorted(
+        symbol for symbol, spec in market.items()
+        if spec.get("status") == "TRADING"
+        and (spec.get("contractType") == "PERPETUAL"
+             or (spec.get("contractType") == "TRADIFI_PERPETUAL"
+                 and spec.get("underlyingType") == "EQUITY"))
+        and spec.get("quoteAsset") == "USDT"
+        and spec.get("marginAsset") == "USDT"
+        and spec.get("baseAsset") not in EXCLUDED_BASE_ASSETS
+    ))
+
+
+def configured_pool(config, market):
+    if config.get("paper", {}).get("candidate_pool") == "all_usdt_perpetuals":
+        return all_usdt_perpetuals(market)
+    return DEFAULT_POOL
 
 
 def inputs(symbols, window_start, window_end):
